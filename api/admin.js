@@ -1,0 +1,185 @@
+// api/admin.js — API privada da Mirian (tudo exige token de sessão, menos
+// status / criar-senha-no-primeiro-acesso / login).
+// POST { action, token?, ... }
+// Ações: status, create-password, login, logout, bookings, mark-paid,
+// cancel-booking, delete-booking, delete-client, retry-calendar, clients,
+// report, finance, add-expense, expenses, stock, stock-save, stock-delete,
+// services, service-save, get-config, set-config, upload-photo
+// GET ?action=status -> { hasPassword }
+const L = require('./_lib');
+const { put } = require('@vercel/blob');
+
+async function clients_() {
+  const bookings = (await L.listBookings()).filter((b) => !b.cancelado);
+  const map = {};
+  for (const b of bookings) {
+    const key = L.normName(b.nome) + '|' + b.nascimento + '|' + L.normPhone(b.whatsapp);
+    const c = map[key] || { nome: b.nome, whatsapp: b.whatsapp, nascimento: b.nascimento, total: 0, manutencoes: 0, ultima: '', ultimoServico: '' };
+    c.total++;
+    const svc = await L.getService(b.servicoId);
+    if (svc && svc.ehManutencao) c.manutencoes++;
+    if (!c.ultima || b.data > c.ultima) { c.ultima = b.data; c.ultimoServico = b.servico; }
+    map[key] = c;
+  }
+  const today = new Date();
+  return Object.values(map).map((c) => {
+    const dias = Math.floor((today - L.parseDate(c.ultima)) / 86400000);
+    const nasc = L.parseDate(c.nascimento);
+    return { ...c, diasDesdeUltima: dias, aniversarioHoje: nasc.getMonth() === today.getMonth() && nasc.getDate() === today.getDate(),
+      manutencaoAtrasada: dias > 20, manutencaoChegando: dias >= 15 && dias <= 20,
+      fidelizada: c.total >= 3, manutencoesGratis: Math.floor(c.manutencoes / 8), manutencoesParaGratis: 8 - (c.manutencoes % 8) };
+  }).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+
+async function finance_(month) {
+  const cfg = await L.getConfig();
+  const month_ = month || L.monthKey(L.todayStr());
+  const bookings = (await L.listBookings()).filter((b) => !b.cancelado && L.monthKey(b.data) === month_);
+  const expIds = (await L.kv.smembers('expenses:ids')) || [];
+  const exps = [];
+  for (const id of expIds) { const e = await L.kv.get('expense:' + id); if (e && L.monthKey(e.data) === month_) exps.push(e); }
+  const pool = { material: 0, mimo: 0, utilidades: 0 };
+  exps.forEach((e) => { if (pool[e.categoria] !== undefined) pool[e.categoria] += e.valor; });
+  const totalDespesas = exps.reduce((s, e) => s + e.valor, 0);
+  const n = bookings.length || 1;
+  const timePct = Number(cfg.timePercent || 15);
+  const porReserva = bookings.map((b) => {
+    const bruto = L.money(b.preco);
+    const material = L.money(pool.material / n), mimo = L.money(pool.mimo / n), util = L.money(pool.utilidades / n);
+    const tempo = L.money(bruto * timePct / 100);
+    const liquido = L.money(bruto - material - mimo - util - tempo);
+    return { id: b.id, data: b.data, cliente: b.nome, servico: b.servico, bruto, material, mimo, utilidades: util, tempo, liquido,
+      precisaReajuste: liquido <= 0, reajusteReais: liquido <= 0 ? L.money(Math.abs(liquido) + 1) : 0,
+      reajustePct: liquido <= 0 && bruto > 0 ? L.money((Math.abs(liquido) + 1) / bruto * 100) : 0 };
+  });
+  return { ok: true, month: month_, atendimentos: bookings.length, pools: pool, totalDespesas: L.money(totalDespesas),
+    totalBruto: L.money(porReserva.reduce((s, r) => s + r.bruto, 0)), totalLiquido: L.money(porReserva.reduce((s, r) => s + r.liquido, 0)),
+    timePercent: timePct, porReserva };
+}
+
+module.exports = async (req, res) => {
+  try {
+    if (req.method === 'GET') return L.send(res, 200, { ok: true, hasPassword: await L.adminHasPassword() });
+    const body = L.readBody(req);
+    const action = body.action;
+
+    if (action === 'create-password') return L.send(res, 200, await L.adminCreatePassword(body.senha));
+    if (action === 'login') return L.send(res, 200, await L.adminLogin(body.senha));
+    if (action === 'logout') return L.send(res, 200, await L.adminLogout(body.token));
+
+    // --- daqui em diante, tudo exige sessão válida ---
+    const token = body.token || L.authFromReq(req);
+    if (!(await L.adminAutenticado(token))) return L.send(res, 401, { ok: false, error: 'Sessão expirada. Entre de novo.' });
+    const cfg = await L.getConfig();
+
+    if (action === 'bookings') {
+      let list = await L.listBookings();
+      if (body.month) list = list.filter((b) => L.monthKey(b.data) === body.month);
+      return L.send(res, 200, { ok: true, bookings: list });
+    }
+    if (action === 'mark-paid') {
+      const b = await L.getBooking(body.bookingId); if (!b) return L.send(res, 404, { ok: false, error: 'Reserva não encontrada.' });
+      b.pago = !!body.pago; await L.saveBooking(b); return L.send(res, 200, { ok: true });
+    }
+    if (action === 'cancel-booking') {
+      const b = await L.getBooking(body.bookingId); if (!b) return L.send(res, 404, { ok: false, error: 'Reserva não encontrada.' });
+      b.cancelado = true; b.status = 'cancelado'; await L.saveBooking(b);
+      await L.kv.del('slot:' + b.data + '|' + b.hora); // libera o horário na hora
+      // O evento do Google Agenda, se existir, é apagado na próxima sincronização manual;
+      // a exclusão direta exige a credencial do Google e é feita em retry-calendar.
+      return L.send(res, 200, { ok: true });
+    }
+    // LGPD — apagar de verdade: remove a reserva e libera o horário.
+    // (Cancelar mantém o registro; apagar remove os dados pessoais.)
+    if (action === 'delete-booking') {
+      const b = await L.getBooking(body.bookingId); if (!b) return L.send(res, 404, { ok: false, error: 'Reserva não encontrada.' });
+      await L.kv.del('booking:' + b.id); await L.kv.srem('bookings:ids', b.id);
+      await L.kv.del('slot:' + b.data + '|' + b.hora);
+      return L.send(res, 200, { ok: true });
+    }
+    // LGPD — apagar todos os dados de uma cliente (todas as reservas dela).
+    // body: { nome, nascimento, whatsapp } — identidade completa, igual ao cadastro.
+    if (action === 'delete-client') {
+      const key = L.normName(body.nome) + '|' + String(body.nascimento || '') + '|' + L.normPhone(body.whatsapp);
+      const list = await L.listBookings();
+      let apagados = 0;
+      for (const b of list) {
+        if (L.normName(b.nome) + '|' + b.nascimento + '|' + L.normPhone(b.whatsapp) === key) {
+          await L.kv.del('booking:' + b.id); await L.kv.srem('bookings:ids', b.id);
+          await L.kv.del('slot:' + b.data + '|' + b.hora); apagados++;
+        }
+      }
+      return L.send(res, 200, { ok: true, apagados });
+    }
+    if (action === 'retry-calendar') {
+      const b = await L.getBooking(body.bookingId); if (!b) return L.send(res, 404, { ok: false, error: 'Reserva não encontrada.' });
+      if (b.eventId) return L.send(res, 200, { ok: true, already: true });
+      try { const evId = await L.createCalendarEvent(cfg, b); if (evId) { b.eventId = evId; await L.saveBooking(b); } return L.send(res, 200, { ok: !!evId }); } catch (e) { return L.send(res, 200, { ok: false }); }
+    }
+    if (action === 'clients') return L.send(res, 200, { ok: true, clients: await clients_() });
+    if (action === 'report') {
+      const months = { mes: 1, '3m': 3, '6m': 6, '12m': 12 }[body.period] || 1;
+      const cutoff = new Date(); cutoff.setMonth(cutoff.getMonth() - (months - 1)); cutoff.setDate(1);
+      const cutStr = cutoff.getFullYear() + '-' + String(cutoff.getMonth() + 1).padStart(2, '0') + '-01';
+      const bookings = (await L.listBookings()).filter((b) => !b.cancelado && b.data >= cutStr);
+      const porProcedimento = {};
+      bookings.forEach((b) => { porProcedimento[b.servico] = (porProcedimento[b.servico] || 0) + 1; });
+      return L.send(res, 200, { ok: true, period: body.period, total: bookings.length, porProcedimento });
+    }
+    if (action === 'finance') return L.send(res, 200, await finance_(body.month));
+    if (action === 'add-expense') {
+      const cats = ['material', 'mimo', 'utilidades', 'fixa', 'variavel'];
+      if (!cats.includes(body.categoria)) return L.send(res, 400, { ok: false, error: 'Categoria inválida.' });
+      if (!body.valor || Number(body.valor) <= 0) return L.send(res, 400, { ok: false, error: 'Informe o valor.' });
+      const e = { id: L.uid(), data: body.data || L.todayStr(), descricao: String(body.descricao || ''), categoria: body.categoria, valor: L.money(body.valor) };
+      await L.kv.set('expense:' + e.id, e); await L.kv.sadd('expenses:ids', e.id);
+      return L.send(res, 200, { ok: true });
+    }
+    if (action === 'expenses') {
+      const ids = (await L.kv.smembers('expenses:ids')) || []; const list = [];
+      for (const id of ids) { const e = await L.kv.get('expense:' + id); if (e && (!body.month || L.monthKey(e.data) === body.month)) list.push(e); }
+      return L.send(res, 200, { ok: true, expenses: list.sort((a, b) => b.data.localeCompare(a.data)) });
+    }
+    if (action === 'stock') {
+      const ids = (await L.kv.smembers('stock:ids')) || []; const list = [];
+      for (const id of ids) { const it = await L.kv.get('stock:' + id); if (it) list.push(it); }
+      return L.send(res, 200, { ok: true, items: list });
+    }
+    if (action === 'stock-save') {
+      const it = body.item.id ? await L.kv.get('stock:' + body.item.id) : null;
+      const item = { id: body.item.id || L.uid(), produto: body.item.produto, descricao: body.item.descricao || '', valor: L.money(body.item.valor), quantidade: Number(body.item.quantidade) || 0 };
+      await L.kv.set('stock:' + item.id, item); await L.kv.sadd('stock:ids', item.id);
+      return L.send(res, 200, { ok: true });
+    }
+    if (action === 'stock-delete') { await L.kv.del('stock:' + body.id); await L.kv.srem('stock:ids', body.id); return L.send(res, 200, { ok: true }); }
+    if (action === 'services') return L.send(res, 200, { ok: true, services: await L.listServices() });
+    if (action === 'service-save') {
+      const list = await L.listServices();
+      if (body.service.id) {
+        const i = list.findIndex((s) => s.id === body.service.id);
+        if (i === -1) return L.send(res, 404, { ok: false, error: 'Procedimento não encontrado.' });
+        list[i] = { ...list[i], nome: body.service.nome, preco: L.money(body.service.preco), ehManutencao: !!body.service.ehManutencao, ativo: body.service.ativo !== false };
+      } else list.push({ id: L.uid(), nome: body.service.nome, preco: L.money(body.service.preco), ehManutencao: !!body.service.ehManutencao, ativo: true });
+      await L.kv.set('services', list); return L.send(res, 200, { ok: true });
+    }
+    if (action === 'get-config') return L.send(res, 200, { ok: true, config: cfg });
+    if (action === 'set-config') {
+      const allowed = ['startDate', 'whatsapp', 'whatsappDisplay', 'address', 'calendarId', 'timePercent', 'festiveMode', 'pixKey'];
+      if (!allowed.includes(body.key)) return L.send(res, 400, { ok: false, error: 'Configuração não permitida.' });
+      if (body.key === 'startDate' && !/^\d{4}-\d{2}-\d{2}$/.test(String(body.value))) return L.send(res, 400, { ok: false, error: 'Data inválida (AAAA-MM-DD).' });
+      await L.setConfig(body.key, body.value); return L.send(res, 200, { ok: true });
+    }
+    if (action === 'upload-photo') {
+      // body: { servicoId, fileName, contentType, base64 } — foto do trabalho dela
+      if (!process.env.BLOB_READ_WRITE_TOKEN) return L.send(res, 400, { ok: false, error: 'Vercel Blob não configurado. Veja o README.' });
+      const svc = await L.getService(body.servicoId); if (!svc) return L.send(res, 400, { ok: false, error: 'Procedimento inválido.' });
+      const buf = Buffer.from(String(body.base64).split(',').pop(), 'base64');
+      const blob = await put('fotos/' + body.servicoId + '-' + Date.now() + '-' + (body.fileName || 'foto.jpg'), buf, { access: 'public', contentType: body.contentType || 'image/jpeg' });
+      await L.kv.hset('photos', { [body.servicoId]: blob.url });
+      return L.send(res, 200, { ok: true, url: blob.url });
+    }
+    return L.send(res, 404, { ok: false, error: 'Ação desconhecida.' });
+  } catch (e) {
+    return L.send(res, 500, { ok: false, error: 'Erro no servidor. Tente de novo.' });
+  }
+};
