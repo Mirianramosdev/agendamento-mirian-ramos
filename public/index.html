@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f1e7c8">
+<title>Agendamento — Mirian Ramos Nail Design</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div class="logo">MR<small>Mirian Ramos &mdash; Nail Design</small></div>
+  <p id="endereco"></p>
+  <p>Seg a sex 18:30 e 20:00 &bull; Sábado 14:00, 16:00, 18:00 e 20:00 &bull; Domingo fechado</p>
+</header>
+<main>
+  <div id="aviso-progresso" class="aviso hidden">Continuamos de onde você parou. <button class="sec" id="recomecar">Recomeçar do zero</button></div>
+  <div id="erro" class="erro hidden"></div>
+
+  <section class="card"><h2>1. Escolha o procedimento</h2><div id="servicos" class="servicos"></div></section>
+
+  <section class="card"><h2>2. Escolha o dia e o horário</h2>
+    <div class="cal-head"><button class="sec" id="mes-ant">&larr;</button><b id="mes-titulo"></b><button class="sec" id="mes-prox">&rarr;</button></div>
+    <div class="cal-grid" id="cal"></div>
+    <p id="dia-info" style="color:var(--muted)">Escolha um dia no calendário. Dias riscados estão esgotados ou indisponíveis.</p>
+    <div class="horas" id="horas"></div>
+  </section>
+
+  <section class="card"><h2>3. Seus dados</h2>
+    <label>Nome completo *</label><input id="nome" autocomplete="name" placeholder="Ex.: Maria Silva Santos">
+    <label>WhatsApp *</label><input id="whats" inputmode="tel" placeholder="(79) 99862-8286">
+    <label>Data de nascimento *</label><input id="nasc" type="date">
+    <label style="font-weight:400;font-size:14px"><input type="checkbox" id="lgpd" style="width:auto"> Autorizo o uso dos meus dados (nome, WhatsApp e data de nascimento) só para este agendamento e para a Mirian entrar em contato comigo sobre ele. *</label>
+  </section>
+
+  <section class="card"><h2>4. Pagamento</h2>
+    <div id="pag-opcoes"></div>
+    <div id="pag-detalhe"></div>
+  </section>
+
+  <section class="card"><h2>5. Resumo</h2><div id="resumo">Escolha o procedimento, o dia e o horário.</div>
+    <button id="confirmar" disabled>Confirmar agendamento</button>
+    <button class="sec" id="baixar-lembrete" disabled>Baixar lembrete</button>
+  </section>
+
+  <section class="card hidden" id="fim"><h2>Agendamento confirmado!</h2>
+    <div id="fim-texto"></div>
+    <p><b>Cartão fidelidade:</b> cada reserva finalizada preenche 1 passo. A cada 8 manutenções, você ganha 1 manutenção grátis. Depois de 3 serviços com a Mirian, você já é cliente fidelizada.</p>
+    <a id="btn-whats" href="#" target="_blank" rel="noopener"><button>Confirmar no WhatsApp da Mirian</button></a>
+    <button class="sec" id="baixar-confirmacao">Baixar confirmação / comprovante</button>
+  </section>
+</main>
+<footer>Agendamento — Mirian Ramos Nail Design &bull; <span id="rodape-end"></span></footer>
+
+<div id="modal-pix" class="modal hidden"><div class="box">
+  <button class="x" id="fechar-pix" aria-label="Fechar">&times;</button>
+  <h2>Pagamento via Pix</h2>
+  <div id="pix-texto"></div>
+  <p><b>Envie o comprovante no WhatsApp da Mirian</b> para confirmar a sua reserva.</p>
+  <button id="copiar-chave">Copiar chave Pix</button>
+</div></div>
+
+<div id="modal-festivo" class="modal hidden"><div class="box">
+  <button class="x" id="fechar-festivo" aria-label="Fechar">&times;</button>
+  <h2>Modo festivo — alta demanda</h2>
+  <p>Em período de alta demanda, a reserva é feita com sinal de 50% via Pix. <b>Cancelamento com menos de 3 horas de antecedência: o sinal não é devolvido</b>, como compensação pelo horário perdido (Código Civil, art. 418).</p>
+  <button id="entendi-festivo">Entendi</button>
+</div></div>
+
+<script src="/client.js"></script>
+</body>
+</html>

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Área da Mirian — Agendamentos</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><div class="logo">MR<small>Área da Mirian</small></div><p>Só você vê esta página. Saindo daqui, você precisa da senha de novo.</p></header>
+<main>
+  <section class="card" id="login-card"><h2>Entrar na sua área</h2>
+    <div id="login-msg"></div>
+    <div id="criar-senha" class="hidden"><p>Primeiro acesso: crie a sua senha (pelo menos 6 caracteres). Guarde bem — só você sabe.</p></div>
+    <label>Sua senha</label><input id="senha" type="password" autocomplete="current-password">
+    <button id="btn-login">Entrar</button>
+  </section>
+
+  <div id="app" class="hidden">
+    <div class="tabs">
+      <button data-tab="agenda">Agenda</button><button data-tab="bloqueados">Dias bloqueados</button><button data-tab="clientes">Clientes</button>
+      <button data-tab="relatorio">Relatório</button><button data-tab="financas">Finanças</button>
+      <button data-tab="estoque">Estoque</button><button data-tab="procedimentos">Procedimentos</button>
+      <button data-tab="config">Configurações</button>
+      <button class="sec" id="sair">Sair</button>
+    </div>
+
+    <section class="card" id="tab-agenda"><h2>Agenda</h2>
+      <label>Mês</label><input id="mes-agenda" type="month">
+      <div id="lista-agenda"></div>
+    </section>
+
+    <section class="card hidden" id="tab-bloqueados"><h2>Dias bloqueados</h2>
+      <p style="color:var(--muted)">Quando você não quiser atender num dia específico, bloqueie o dia aqui: nenhuma cliente consegue agendar nesse dia, e ele aparece como indisponível no calendário dela.</p>
+      <label>Dia para bloquear</label><input id="bloq-data" type="date">
+      <button id="bloquear-dia">Bloquear este dia</button><span id="bloq-msg"></span>
+      <h3>Dias bloqueados</h3><div id="lista-bloqueados"></div>
+      <p style="color:var(--muted)">Bloquear um dia só impede novas reservas. Se já houver agendamento nesse dia, ele continua valendo — cancele na aba Agenda se precisar.</p>
+    </section>
+
+    <section class="card hidden" id="tab-clientes"><h2>Clientes</h2><div id="lista-clientes"></div></section>
+
+    <section class="card hidden" id="tab-relatorio"><h2>Relatório</h2>
+      <div class="tabs"><button data-per="mes">Este mês</button><button data-per="3m">Últimos 3 meses</button><button data-per="6m">Últimos 6 meses</button><button data-per="12m">Último ano</button></div>
+      <div id="relatorio"></div>
+    </section>
+
+    <section class="card hidden" id="tab-financas"><h2>Finanças</h2>
+      <p style="color:var(--muted)">Você registra as despesas; o sistema calcula o desconto de cada reserva sozinho. Você não digita custo por procedimento. O único número que você define é a % do seu tempo, em Configurações.</p>
+      <label>Mês</label><input id="mes-fin" type="month">
+      <h3>Nova despesa</h3>
+      <label>Descrição</label><input id="desp-desc" placeholder="Ex.: compra de gel, conta de luz">
+      <label>Categoria</label><select id="desp-cat"><option value="material">Material</option><option value="mimo">Mimo (café, bolacha, água, balinha)</option><option value="utilidades">Água, energia e internet</option><option value="fixa">Custo fixo</option><option value="variavel">Custo variável</option></select>
+      <label>Valor (R$)</label><input id="desp-valor" type="number" step="0.01" min="0">
+      <label>Data</label><input id="desp-data" type="date">
+      <button id="add-despesa">Salvar despesa</button>
+      <div id="financas"></div>
+    </section>
+
+    <section class="card hidden" id="tab-estoque"><h2>Estoque</h2>
+      <label>Produto</label><input id="est-produto"><label>Descrição</label><input id="est-desc">
+      <label>Valor (R$)</label><input id="est-valor" type="number" step="0.01" min="0">
+      <label>Quantidade</label><input id="est-qtd" type="number" min="0" value="1">
+      <button id="add-estoque">Salvar produto</button><div id="lista-estoque"></div>
+    </section>
+
+    <section class="card hidden" id="tab-procedimentos"><h2>Procedimentos</h2>
+      <label>Nome</label><input id="svc-nome"><label>Preço (R$)</label><input id="svc-preco" type="number" step="0.01" min="0">
+      <label><input type="checkbox" id="svc-manut" style="width:auto"> É manutenção (conta para fidelidade)</label><br>
+      <button id="add-servico">Adicionar procedimento</button><div id="lista-servicos"></div>
+      <h3>Fotos dos procedimentos</h3><p style="color:var(--muted)">Envie uma foto do seu trabalho para cada procedimento. Começa sem foto.</p>
+      <label>Procedimento</label><select id="foto-svc"></select>
+      <label>Foto</label><input id="foto-arquivo" type="file" accept="image/*">
+      <button id="enviar-foto">Enviar foto</button><span id="foto-msg"></span>
+    </section>
+
+    <section class="card hidden" id="tab-config"><h2>Configurações</h2>
+      <label>Data de início dos atendimentos</label><input id="cfg-start" type="date">
+      <label>Chave Pix</label><input id="cfg-pix" placeholder="Sua chave Pix (só aparece para você aqui)">
+      <label>% do seu tempo (igual para todos os procedimentos)</label><input id="cfg-tempo" type="number" min="0" max="100" step="1">
+      <label>Calendário Google (ID)</label><input id="cfg-cal">
+      <label>Modo festivo — alta demanda</label>
+      <select id="cfg-festivo"><option value="false">Desligado</option><option value="true">Ligado</option></select>
+      <p style="color:var(--muted)">Com o modo festivo ligado, a cliente só reserva com Pix (sinal de 50% ou integral) e vê o aviso de cancelamento com menos de 3 horas (art. 418 do Código Civil).</p>
+      <button id="salvar-config">Salvar configurações</button><span id="cfg-msg"></span>
+    </section>
+  </div>
+</main>
+<script src="/admin.js"></script>
+</body>
+</html>

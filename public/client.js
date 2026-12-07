@@ -1,0 +1,193 @@
+// public/client.js — página pública da cliente.
+// O navegador NUNCA decide se o horário está livre: ele só mostra o que o
+// servidor (/api/public) devolve. A confirmação final é sempre no servidor,
+// com bloqueio atômico — por isso duas clientes não pegam o mesmo horário.
+const $ = (id) => document.getElementById(id);
+const BRL = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
+let CFG = null, PHOTOS = {};
+let AV = null; // última disponibilidade devolvida pelo servidor (inclui dias bloqueados)
+let state = { servico: null, data: '', hora: '', pagamento: '', pixChoice: '' };
+let monthCursor = new Date();
+const PROGRESS_KEY = 'mirian-progresso-v1';
+
+async function api(action, opts) {
+  const r = await fetch('/api/public?action=' + action, opts);
+  return r.json();
+}
+function saveProgress() {
+  localStorage.setItem(PROGRESS_KEY, JSON.stringify({ ...state, nome: $('nome').value, whats: $('whats').value, nasc: $('nasc').value }));
+}
+function loadProgress() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PROGRESS_KEY) || 'null');
+    if (!p || !p.servico) return;
+    state = { servico: p.servico, data: p.data || '', hora: p.hora || '', pagamento: p.pagamento || '', pixChoice: p.pixChoice || '' };
+    $('nome').value = p.nome || ''; $('whats').value = p.whats || ''; $('nasc').value = p.nasc || '';
+    $('aviso-progresso').classList.remove('hidden');
+  } catch (e) {}
+}
+function showError(msg) { const el = $('erro'); el.textContent = msg; el.classList.remove('hidden'); window.scrollTo({ top: el.offsetTop - 20, behavior: 'smooth' }); }
+function hideError() { $('erro').classList.add('hidden'); }
+
+async function init() {
+  CFG = await api('config');
+  if (!CFG.ok) return showError('Não foi possível carregar os serviços. Recarregue a página.');
+  $('endereco').textContent = CFG.address;
+  $('rodape-end').textContent = CFG.address;
+  PHOTOS = (await api('photos')).photos || {};
+  renderServices();
+  loadProgress();
+  await renderCalendar();
+  renderPayment();
+  ['nome', 'whats', 'nasc', 'lgpd'].forEach((id) => $(id).addEventListener('input', () => { saveProgress(); renderResumo(); }));
+  $('recomecar').onclick = () => { localStorage.removeItem(PROGRESS_KEY); location.reload(); };
+  $('mes-ant').onclick = () => { monthCursor.setMonth(monthCursor.getMonth() - 1); renderCalendar(); };
+  $('mes-prox').onclick = () => { monthCursor.setMonth(monthCursor.getMonth() + 1); renderCalendar(); };
+  $('confirmar').onclick = confirmar;
+  $('baixar-lembrete').onclick = baixarLembrete;
+  $('baixar-confirmacao').onclick = baixarConfirmacao;
+  $('fechar-pix').onclick = () => $('modal-pix').classList.add('hidden');
+  $('copiar-chave').onclick = () => { navigator.clipboard && navigator.clipboard.writeText(window.__pixKey || ''); $('copiar-chave').textContent = 'Chave copiada!'; };
+  $('fechar-festivo').onclick = () => $('modal-festivo').classList.add('hidden');
+  $('entendi-festivo').onclick = () => $('modal-festivo').classList.add('hidden');
+}
+
+function renderServices() {
+  $('servicos').innerHTML = '';
+  CFG.services.forEach((s) => {
+    const b = document.createElement('button');
+    b.className = 'servico' + (state.servico && state.servico.id === s.id ? ' sel' : '');
+    b.innerHTML = (PHOTOS[s.id] ? `<img src="${PHOTOS[s.id]}" alt="">` : '') + `<b>${s.nome}</b><span>${BRL(s.preco)} &bull; 1h30 a 2h</span>`;
+    b.onclick = () => { state.servico = s; saveProgress(); renderServices(); renderPayment(); renderResumo(); };
+    $('servicos').appendChild(b);
+  });
+}
+
+async function renderCalendar() {
+  const month = monthCursor.getFullYear() + '-' + String(monthCursor.getMonth() + 1).padStart(2, '0');
+  const av = await api('availability&month=' + month);
+  AV = av;
+  const meses = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  $('mes-titulo').textContent = meses[monthCursor.getMonth()] + ' de ' + monthCursor.getFullYear();
+  const cal = $('cal'); cal.innerHTML = '';
+  ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].forEach((d) => { const s = document.createElement('div'); s.className = 'dow'; s.textContent = d; cal.appendChild(s); });
+  const first = new Date(monthCursor.getFullYear(), monthCursor.getMonth(), 1).getDay();
+  for (let i = 0; i < first; i++) cal.appendChild(document.createElement('div'));
+  const daysInMonth = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 0).getDate();
+  for (let d = 1; d <= daysInMonth; d++) {
+    const iso = month + '-' + String(d).padStart(2, '0');
+    const livres = (av.days && av.days[iso]) || [];
+    const bloqueado = (av.blocked || []).includes(iso);
+    const btn = document.createElement('button');
+    btn.className = 'dia' + (state.data === iso ? ' sel' : '') + (livres.length === 0 ? ' esgotado' : '');
+    btn.textContent = d;
+    btn.disabled = livres.length === 0;
+    btn.title = bloqueado ? 'Indisponível — a Mirian não atende neste dia' : livres.length === 0 ? 'Esgotado' : livres.length + ' horário(s) livre(s)';
+    btn.onclick = () => { state.data = iso; state.hora = ''; saveProgress(); renderCalendar(); renderHoras(livres); renderResumo(); };
+    cal.appendChild(btn);
+  }
+  if (state.data) renderHoras((av.days && av.days[state.data]) || []);
+}
+
+function renderHoras(livres) {
+  const box = $('horas'); box.innerHTML = '';
+  if (!state.data) return;
+  const bloqueado = AV && (AV.blocked || []).includes(state.data);
+  $('dia-info').textContent = bloqueado ? 'Dia indisponível — a Mirian não atende neste dia.' : livres.length ? 'Horários livres em ' + state.data.split('-').reverse().join('/') + ':' : 'Dia esgotado — todos os horários já foram reservados.';
+  livres.forEach((h) => {
+    const b = document.createElement('button');
+    b.className = 'hora' + (state.hora === h ? ' sel' : ''); b.textContent = h;
+    b.onclick = () => { state.hora = h; saveProgress(); renderHoras(livres); renderResumo(); };
+    box.appendChild(b);
+  });
+}
+
+function renderPayment() {
+  const box = $('pag-opcoes'); box.innerHTML = '';
+  if (!state.servico) { box.innerHTML = '<p style="color:var(--muted)">Escolha o procedimento para ver as formas de pagamento.</p>'; $('pag-detalhe').innerHTML = ''; return; }
+  const p = state.servico.preco;
+  const opcoes = [
+    { id: 'pix_sinal', label: `Pix — sinal de 50%: ${BRL(p * 0.5)} agora, resto no dia` },
+    { id: 'pix_integral', label: `Pix integral: ${BRL(p)} → ${BRL(p * 0.95)} (5% de desconto)` },
+  ];
+  if (!CFG.festiveMode) opcoes.push({ id: 'pagar_no_dia', label: 'Pagar no dia do procedimento (nada agora)' });
+  opcoes.forEach((o) => {
+    const b = document.createElement('button');
+    b.className = 'hora' + (state.pagamento === o.id ? ' sel' : ''); b.textContent = o.label; b.style.margin = '4px';
+    b.onclick = () => {
+      state.pagamento = o.id; saveProgress(); renderPayment(); renderResumo();
+      if (CFG.festiveMode && o.id.startsWith('pix')) $('modal-festivo').classList.remove('hidden');
+    };
+    box.appendChild(b);
+  });
+  $('pag-detalhe').innerHTML = state.pagamento === 'pix_integral'
+    ? `<p>Valor original: <b>${BRL(p)}</b> &bull; Com 5% de desconto no Pix: <b>${BRL(p * 0.95)}</b></p>`
+    : state.pagamento === 'pix_sinal' ? `<p>Sinal: <b>${BRL(p * 0.5)}</b> (50% do valor cheio, sem desconto). Restante no dia: <b>${BRL(p * 0.5)}</b>.</p>` : '';
+}
+
+function renderResumo() {
+  const ok = state.servico && state.data && state.hora && $('nome').value.trim() && $('whats').value.trim() && $('nasc').value && state.pagamento && $('lgpd').checked;
+  $('resumo').innerHTML = state.servico ? `<b>${state.servico.nome}</b> — ${BRL(state.servico.preco)}<br>Dia: ${state.data ? state.data.split('-').reverse().join('/') : '—'} às ${state.hora || '—'}<br>Pagamento: ${state.pagamento || '—'}` : 'Escolha o procedimento, o dia e o horário.';
+  $('confirmar').disabled = !ok;
+  $('baixar-lembrete').disabled = !(state.servico && state.data && state.hora);
+}
+
+async function confirmar() {
+  hideError();
+  if (!$('lgpd').checked) return showError('Marque a autorização de uso dos seus dados para confirmar o agendamento.');
+  const r = await api('book', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ servicoId: state.servico.id, data: state.data, hora: state.hora, nome: $('nome').value, whatsapp: $('whats').value, nascimento: $('nasc').value, pagamento: state.pagamento }) });
+  if (!r.ok) {
+    // Horário pode ter acabado de ser reservado por outra cliente: recarrega a disponibilidade.
+    await renderCalendar();
+    return showError(r.error || 'Não foi possível confirmar. Tente outro horário.');
+  }
+  window.__pixKey = r.pixKey;
+  window.__booking = r;
+  localStorage.removeItem(PROGRESS_KEY);
+  $('fim').classList.remove('hidden');
+  $('fim-texto').innerHTML = `<b>${r.servico}</b> — ${state.data.split('-').reverse().join('/')} às ${state.hora}<br>Valor: ${BRL(r.preco)} &bull; Pagamento: ${r.pagamento === 'pix_sinal' ? 'Sinal 50% Pix ' + BRL(r.valorAgora) : r.pagamento === 'pix_integral' ? 'Pix integral ' + BRL(r.valorAgora) : 'Pagar no dia'}`;
+  const msg = encodeURIComponent(`Olá, Mirian! Sou ${$('nome').value.trim()}. Agendei ${r.servico} para ${state.data.split('-').reverse().join('/')} às ${state.hora}. Pagamento: ${r.pagamento}.`);
+  $('btn-whats').href = 'https://wa.me/' + r.whatsapp + '?text=' + msg;
+  if (r.pagamento && r.pagamento.startsWith('pix')) {
+    $('pix-texto').innerHTML = `Valor a pagar agora: <b>${BRL(r.valorAgora)}</b><br>Chave Pix: <b>${r.pixKey || 'a confirmar com a Mirian'}</b>`;
+    $('modal-pix').classList.remove('hidden');
+  }
+  if (!r.calendarOk) $('fim-texto').innerHTML += '<br><span style="color:var(--muted)">(A Mirian vai confirmar o evento na agenda dela.)</span>';
+  window.scrollTo({ top: $('fim').offsetTop - 20, behavior: 'smooth' });
+}
+
+function baixarConfirmacao() {
+  // Comprovante de agendamento que a cliente baixa e guarda (também serve
+  // para mostrar na chegada). Não é comprovante de pagamento — o do Pix
+  // ela envia no WhatsApp, como sempre.
+  const r = window.__booking; if (!r) return;
+  const pag = r.pagamento === 'pix_sinal' ? 'Sinal 50% Pix — ' + BRL(r.valorAgora) + ' pago agora, resto no dia'
+    : r.pagamento === 'pix_integral' ? 'Pix integral — ' + BRL(r.valorAgora) + ' (5% de desconto)' : 'Pagar no dia do procedimento';
+  const texto = ['CONFIRMAÇÃO DE AGENDAMENTO — MIRIAN RAMOS NAIL DESIGN', '',
+    'Cliente: ' + $('nome').value.trim(), 'WhatsApp: ' + $('whats').value.trim(),
+    'Procedimento: ' + r.servico, 'Data: ' + state.data.split('-').reverse().join('/') + ' às ' + state.hora,
+    'Valor do procedimento: ' + BRL(r.preco), 'Pagamento: ' + pag,
+    'Endereço: ' + CFG.address, 'WhatsApp do studio: ' + CFG.whatsappDisplay,
+    '', 'Apresente esta confirmação no dia do atendimento.'].join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([texto], { type: 'text/plain;charset=utf-8' }));
+  a.download = 'confirmacao-agendamento-mirian-ramos.txt'; a.click();
+}
+
+function baixarLembrete() {
+  if (!state.servico || !state.data || !state.hora) return;
+  const [y, m, d] = state.data.split('-').map(Number);
+  const [hh, mm] = state.hora.split(':').map(Number);
+  const fmt = (dt) => dt.getFullYear() + String(dt.getMonth() + 1).padStart(2, '0') + String(dt.getDate()).padStart(2, '0') + 'T' + String(dt.getHours()).padStart(2, '0') + String(dt.getMinutes()).padStart(2, '0') + '00';
+  const start = new Date(y, m - 1, d, hh, mm), end = new Date(start.getTime() + 2 * 60 * 60 * 1000);
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Mirian Ramos//Agendamento//PT-BR', 'BEGIN:VEVENT',
+    'UID:' + Date.now() + '@mirianramos', 'DTSTAMP:' + fmt(new Date()), 'DTSTART:' + fmt(start), 'DTEND:' + fmt(end),
+    'SUMMARY:' + state.servico.nome + ' — Mirian Ramos', 'LOCATION:' + CFG.address.replace(/,/g, '\\,'),
+    'BEGIN:VALARM', 'TRIGGER:-P1D', 'ACTION:DISPLAY', 'DESCRIPTION:Lembrete 1 dia antes', 'END:VALARM',
+    'BEGIN:VALARM', 'TRIGGER:-PT3H', 'ACTION:DISPLAY', 'DESCRIPTION:Lembrete 3 horas antes', 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
+  a.download = 'lembrete-mirian-ramos.ics'; a.click();
+}
+init();
