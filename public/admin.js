@@ -176,8 +176,30 @@ async function loadServicos() {
   $('lista-servicos').innerHTML = '';
   $('foto-svc').innerHTML = '';
   r.services.forEach((s) => {
+    // Cada procedimento tem o seu próprio cartão: nome, preço, selos e
+    // botões, em vez de uma linha solta numa lista.
     const div = document.createElement('div');
-    div.textContent = `${s.nome} — ${BRL(s.preco)} — ${s.ehManutencao ? 'manutenção' : 'procedimento'} — ${s.ativo ? 'ativo' : 'inativo'} `;
+    div.className = 'svc-card';
+    const info = document.createElement('div');
+    info.className = 'svc-card-info';
+    const nome = document.createElement('span');
+    nome.className = 'svc-card-name';
+    nome.textContent = s.nome;
+    const preco = document.createElement('span');
+    preco.className = 'svc-card-price';
+    preco.textContent = BRL(s.preco);
+    const selos = document.createElement('span');
+    selos.className = 'svc-card-badges';
+    const seloTipo = document.createElement('span');
+    seloTipo.className = 'badge oliva';
+    seloTipo.textContent = s.ehManutencao ? 'Manutenção' : 'Procedimento';
+    const seloAtivo = document.createElement('span');
+    seloAtivo.className = 'badge ' + (s.ativo ? 'verde' : 'verm');
+    seloAtivo.textContent = s.ativo ? 'Ativo' : 'Inativo';
+    selos.appendChild(seloTipo); selos.appendChild(seloAtivo);
+    info.appendChild(nome); info.appendChild(preco); info.appendChild(selos);
+    const acoes = document.createElement('div');
+    acoes.className = 'svc-card-actions';
     const e = document.createElement('button'); e.className = 'sec'; e.textContent = 'Editar';
     e.onclick = () => {
       // Preenche o formulário com os valores atuais para a Mirian alterar
@@ -188,10 +210,12 @@ async function loadServicos() {
       $('cancelar-edicao').classList.remove('hidden');
       $('svc-preco').focus();
     };
-    div.appendChild(e);
+    acoes.appendChild(e);
     const b = document.createElement('button'); b.className = 'sec'; b.textContent = s.ativo ? 'Desativar' : 'Reativar';
     b.onclick = async () => { await admin('service-save', { service: { ...s, ativo: !s.ativo } }); loadServicos(); };
-    div.appendChild(b); $('lista-servicos').appendChild(div);
+    acoes.appendChild(b);
+    div.appendChild(info); div.appendChild(acoes);
+    $('lista-servicos').appendChild(div);
     const o = document.createElement('option'); o.value = s.id; o.textContent = s.nome; $('foto-svc').appendChild(o);
   });
 }
