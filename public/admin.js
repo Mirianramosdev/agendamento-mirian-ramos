@@ -5,6 +5,15 @@ const $ = (id) => document.getElementById(id);
 const BRL = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const TOKEN_KEY = 'mirian-admin-token';
 let TOKEN = sessionStorage.getItem(TOKEN_KEY) || '';
+// Edição de procedimento: quando a Mirian toca em "Editar", guarda aqui o
+// serviço inteiro; null = o formulário está criando um procedimento novo.
+let editandoServico = null;
+function limparEdicaoServico() {
+  editandoServico = null;
+  $('svc-nome').value = ''; $('svc-preco').value = ''; $('svc-manut').checked = false;
+  $('add-servico').textContent = 'Adicionar procedimento';
+  $('cancelar-edicao').classList.add('hidden');
+}
 
 async function admin(action, body) {
   const r = await fetch('/api/admin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, token: TOKEN, ...(body || {}) }) });
@@ -54,9 +63,14 @@ function wire() {
     if (r.ok) loadEstoque(); else alert(r.error);
   };
   $('add-servico').onclick = async () => {
-    const r = await admin('service-save', { service: { nome: $('svc-nome').value, preco: $('svc-preco').value, ehManutencao: $('svc-manut').checked } });
-    if (r.ok) loadServicos(); else alert(r.error);
+    // Editando: envia o id, e a API atualiza o procedimento existente
+    // (nome, preço, manutenção e ativo) em vez de criar um duplicado.
+    const service = { nome: $('svc-nome').value, preco: $('svc-preco').value, ehManutencao: $('svc-manut').checked };
+    if (editandoServico) { service.id = editandoServico.id; service.ativo = editandoServico.ativo; }
+    const r = await admin('service-save', { service });
+    if (r.ok) { limparEdicaoServico(); loadServicos(); } else alert(r.error);
   };
+  $('cancelar-edicao').onclick = () => limparEdicaoServico();
   $('enviar-foto').onclick = async () => {
     const f = $('foto-arquivo').files[0]; if (!f) return alert('Escolha uma foto.');
     const b64 = await new Promise((res) => { const rd = new FileReader(); rd.onload = () => res(rd.result); rd.readAsDataURL(f); });
@@ -164,6 +178,17 @@ async function loadServicos() {
   r.services.forEach((s) => {
     const div = document.createElement('div');
     div.textContent = `${s.nome} — ${BRL(s.preco)} — ${s.ehManutencao ? 'manutenção' : 'procedimento'} — ${s.ativo ? 'ativo' : 'inativo'} `;
+    const e = document.createElement('button'); e.className = 'sec'; e.textContent = 'Editar';
+    e.onclick = () => {
+      // Preenche o formulário com os valores atuais para a Mirian alterar
+      // só o que quiser (por exemplo, só o preço) e salvar por cima.
+      editandoServico = s;
+      $('svc-nome').value = s.nome; $('svc-preco').value = s.preco; $('svc-manut').checked = !!s.ehManutencao;
+      $('add-servico').textContent = 'Salvar alteração';
+      $('cancelar-edicao').classList.remove('hidden');
+      $('svc-preco').focus();
+    };
+    div.appendChild(e);
     const b = document.createElement('button'); b.className = 'sec'; b.textContent = s.ativo ? 'Desativar' : 'Reativar';
     b.onclick = async () => { await admin('service-save', { service: { ...s, ativo: !s.ativo } }); loadServicos(); };
     div.appendChild(b); $('lista-servicos').appendChild(div);
