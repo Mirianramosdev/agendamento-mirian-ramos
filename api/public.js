@@ -1,0 +1,88 @@
+// api/public.js — API pública (o que a página da cliente chama).
+// GET  ?action=config         -> serviços ativos, data de início, modo festivo (SEM chave Pix, SEM dados de clientes)
+// GET  ?action=availability&month=2027-01 -> dias do mês com os horários livres
+//        (dias bloqueados pela Mirian voltam sem horários e na lista `blocked`)
+// GET  ?action=photos         -> foto de cada procedimento (só as que a Mirian enviou)
+// POST ?action=book           -> cria a reserva COM BLOQUEIO ATÔMICO DO HORÁRIO
+// A chave Pix só é devolvida na resposta do book, depois da reserva criada.
+const L = require('./_lib');
+
+module.exports = async (req, res) => {
+  try {
+    const action = req.query.action || (req.method === 'POST' ? 'book' : 'config');
+    const cfg = await L.getConfig();
+
+    if (req.method === 'GET' && action === 'config') {
+      const services = (await L.listServices()).filter((s) => s.ativo);
+      return L.send(res, 200, { ok: true, startDate: cfg.startDate, whatsapp: cfg.whatsapp, whatsappDisplay: cfg.whatsappDisplay, address: cfg.address, festiveMode: !!cfg.festiveMode, services });
+    }
+
+    if (req.method === 'GET' && action === 'photos') {
+      const photos = (await L.kv.hgetall('photos')) || {};
+      return L.send(res, 200, { ok: true, photos });
+    }
+
+    if (req.method === 'GET' && action === 'availability') {
+      const month = String(req.query.month || L.monthKey(L.todayStr()));
+      const y = Number(month.slice(0, 4)), m = Number(month.slice(5, 7)) - 1;
+      const daysInMonth = new Date(y, m + 1, 0).getDate();
+      const blocked = await L.listBlockedDates();
+      const days = {};
+      for (let d = 1; d <= daysInMonth; d++) {
+        const iso = y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+        const slots = L.SLOTS[new Date(y, m, d).getDay()] || [];
+        // Dia bloqueado pela Mirian: nenhum horário, como se estivesse esgotado.
+        if (blocked.includes(iso) || iso < L.todayStr() || iso < cfg.startDate || !slots.length) { days[iso] = []; continue; }
+        const free = [];
+        for (const h of slots) { if (!(await L.kv.get('slot:' + iso + '|' + h))) free.push(h); }
+        days[iso] = free; // vazio = dia Esgotado
+      }
+      return L.send(res, 200, { ok: true, month, startDate: cfg.startDate, days, blocked });
+    }
+
+    if (req.method === 'POST' && action === 'book') {
+      const b = L.readBody(req);
+      const svc = await L.getService(String(b.servicoId || ''));
+      if (!svc || !svc.ativo) return L.send(res, 400, { ok: false, error: 'Serviço inválido ou indisponível.' });
+      if (cfg.festiveMode && b.pagamento === 'pagar_no_dia')
+        return L.send(res, 400, { ok: false, error: 'No modo festivo, a reserva é só com Pix (sinal de 50% ou valor integral).' });
+      if (!['pix_sinal', 'pix_integral', 'pagar_no_dia'].includes(b.pagamento))
+        return L.send(res, 400, { ok: false, error: 'Forma de pagamento inválida.' });
+      const nome = String(b.nome || '').trim();
+      const whats = L.normPhone(b.whatsapp);
+      const nasc = String(b.nascimento || '');
+      if (nome.split(/\s+/).length < 2) return L.send(res, 400, { ok: false, error: 'Informe o nome completo.' });
+      if (whats.length < 10 || whats.length > 11) return L.send(res, 400, { ok: false, error: 'WhatsApp inválido.' });
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(nasc)) return L.send(res, 400, { ok: false, error: 'Informe a data de nascimento.' });
+      const data = String(b.data || ''), hora = String(b.hora || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return L.send(res, 400, { ok: false, error: 'Data inválida.' });
+      if (data < L.todayStr()) return L.send(res, 400, { ok: false, error: 'Essa data já passou.' });
+      if (data < cfg.startDate) return L.send(res, 400, { ok: false, error: 'Os atendimentos começam em ' + cfg.startDate + '.' });
+      // Dia bloqueado pela Mirian: rejeitado no servidor, mesmo que alguém
+      // tente reservar direto pela API sem passar pelo calendário.
+      if (await L.isBlockedDate(data)) return L.send(res, 400, { ok: false, error: 'Esse dia está indisponível — a Mirian não atende nessa data. Escolha outro dia.' });
+      if (!(L.SLOTS[L.parseDate(data).getDay()] || []).includes(hora))
+        return L.send(res, 400, { ok: false, error: 'Horário indisponível nesse dia (domingo fechado).' });
+
+      // Preço SEMPRE do servidor — nunca do que veio do navegador.
+      const preco = L.money(svc.preco);
+      const valorAgora = b.pagamento === 'pix_sinal' ? L.money(preco * 0.5) : b.pagamento === 'pix_integral' ? L.money(preco * 0.95) : 0;
+      const id = L.uid();
+
+      // BLOQUEIO ATÔMICO: só uma reserva consegue gravar a chave do horário.
+      // SET NX do Redis: se a chave já existe, devolve null e a reserva é recusada.
+      const claimed = await L.kv.set('slot:' + data + '|' + hora, id, { nx: true });
+      if (!claimed) return L.send(res, 409, { ok: false, error: 'Esse horário acabou de ser reservado por outra cliente. Escolha outro horário.' });
+
+      const booking = { id, data, hora, servicoId: svc.id, servico: svc.nome, preco, nome, whatsapp: whats, nascimento: nasc, pagamento: b.pagamento, valorAgora, status: 'confirmado', pago: false, eventId: '', cancelado: false, criadoEm: new Date().toISOString() };
+      await L.saveBooking(booking);
+      let calendarOk = false;
+      try { const evId = await L.createCalendarEvent(cfg, booking); if (evId) { booking.eventId = evId; await L.saveBooking(booking); calendarOk = true; } } catch (e) { calendarOk = false; }
+      return L.send(res, 200, { ok: true, bookingId: id, servico: svc.nome, preco, valorAgora, pagamento: b.pagamento, pixKey: cfg.pixKey || '', calendarOk, whatsapp: cfg.whatsapp });
+    }
+
+    return L.send(res, 404, { ok: false, error: 'Ação desconhecida.' });
+  } catch (e) {
+    return L.send(res, 500, { ok: false, error: 'Erro no servidor. Tente de novo.' });
+  }
+};
