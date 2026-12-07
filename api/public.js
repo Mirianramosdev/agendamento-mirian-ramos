@@ -1,10 +1,12 @@
 // api/public.js — API pública (o que a página da cliente chama).
-// GET  ?action=config         -> serviços ativos, data de início, modo festivo (SEM chave Pix, SEM dados de clientes)
+// GET  ?action=config         -> serviços ativos, data de início, modo festivo,
+//                               chave Pix (a Mirian cadastra na admin; a chave
+//                               aparece na página pública, como na agenda anterior)
 // GET  ?action=availability&month=2027-01 -> dias do mês com os horários livres
 //        (dias bloqueados pela Mirian voltam sem horários e na lista `blocked`)
 // GET  ?action=photos         -> foto de cada procedimento (só as que a Mirian enviou)
 // POST ?action=book           -> cria a reserva COM BLOQUEIO ATÔMICO DO HORÁRIO
-// A chave Pix só é devolvida na resposta do book, depois da reserva criada.
+// A chave Pix também é devolvida na resposta do book, depois da reserva criada.
 const L = require('./_lib');
 
 module.exports = async (req, res) => {
@@ -14,7 +16,7 @@ module.exports = async (req, res) => {
 
     if (req.method === 'GET' && action === 'config') {
       const services = (await L.listServices()).filter((s) => s.ativo);
-      return L.send(res, 200, { ok: true, startDate: cfg.startDate, whatsapp: cfg.whatsapp, whatsappDisplay: cfg.whatsappDisplay, address: cfg.address, festiveMode: !!cfg.festiveMode, services });
+      return L.send(res, 200, { ok: true, startDate: cfg.startDate, whatsapp: cfg.whatsapp, whatsappDisplay: cfg.whatsappDisplay, address: cfg.address, festiveMode: !!cfg.festiveMode, pixKey: cfg.pixKey || '', services });
     }
 
     if (req.method === 'GET' && action === 'photos') {
