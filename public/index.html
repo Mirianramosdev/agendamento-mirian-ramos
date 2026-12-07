@@ -2,45 +2,75 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
 <meta name="theme-color" content="#f1e7c8">
 <title>Agendamento — Mirian Ramos Nail Design</title>
+<meta name="description" content="Agende seu horário com Mirian Ramos Nail Design: escolha o serviço, o dia e o horário e confirme pelo WhatsApp.">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header>
-  <div class="logo"><img src="/logo.png" alt="Mirian Ramos — Nail Design" width="320" height="320"></div>
-  <p id="endereco"></p>
-  <p>Seg a sex 18:30 e 20:00 &bull; Sábado 14:00, 16:00, 18:00 e 20:00 &bull; Domingo fechado</p>
+<header class="top">
+  <div class="logo"><img class="logo-img" src="/logo.png" alt="Logomarca de Mirian Ramos — Nail Design: monograma MR dourado" width="320" height="320" fetchpriority="high"></div>
+  <p class="tagline">Unhas lindas, feitas com carinho para você</p>
+  <p class="intro">Escolha o serviço, o dia e o horário que combinam com você. No final, você confirma o agendamento comigo pelo WhatsApp — é rapidinho.</p>
+  <div class="info-row" aria-label="Informações do estúdio">
+    <span class="info-chip">Seg a sex, 18h30 às 22h &middot; Sábado, 14h às 22h</span>
+    <span class="info-chip" id="endereco">Rua Santa Fé, 242S, Centro, Lucas do Rio Verde — CEP 78460-019</span>
+    <span class="info-chip">Pix, dinheiro, cartão de crédito e débito</span>
+  </div>
+  <div class="gold-rule" aria-hidden="true"></div>
 </header>
-<main>
+<main class="wrap">
   <div id="aviso-progresso" class="aviso hidden">Continuamos de onde você parou. <button class="sec" id="recomecar">Recomeçar do zero</button></div>
   <div id="erro" class="erro hidden"></div>
 
-  <section class="card"><h2>1. Escolha o procedimento</h2><div id="servicos" class="servicos"></div></section>
+  <section class="step" aria-labelledby="h-servico">
+    <div class="step-head"><span class="step-num" aria-hidden="true">1</span><h2 id="h-servico">Escolha o procedimento</h2></div>
+    <p class="step-sub">Todos os atendimentos duram de 1h30 a 2h.</p>
+    <div id="servicos" class="servicos"></div>
+  </section>
 
-  <section class="card"><h2>2. Escolha o dia e o horário</h2>
-    <div class="cal-head"><button class="sec" id="mes-ant">&larr;</button><b id="mes-titulo"></b><button class="sec" id="mes-prox">&rarr;</button></div>
+  <section class="step" aria-labelledby="h-dia">
+    <div class="step-head"><span class="step-num" aria-hidden="true">2</span><h2 id="h-dia">Escolha o dia e o horário</h2></div>
+    <p class="step-sub">Domingo é fechado. Seg a sex: 18h30 e 20h00 &middot; Sábado: 14h, 16h, 18h e 20h.</p>
+    <div class="cal-head"><button type="button" class="cal-nav" id="mes-ant" aria-label="Mês anterior">&larr;</button><div class="cal-title" id="mes-titulo"></div><button type="button" class="cal-nav" id="mes-prox" aria-label="Próximo mês">&rarr;</button></div>
     <div class="cal-grid" id="cal"></div>
-    <p id="dia-info" style="color:var(--muted)">Escolha um dia no calendário. Dias riscados estão esgotados ou indisponíveis.</p>
+    <div class="cal-legend">
+      <span><span class="dot" style="background:var(--olive)"></span> Dia escolhido</span>
+      <span><span class="dot" style="background:var(--bg-soft);border:1px solid var(--border-strong)"></span> Disponível</span>
+      <span><span class="dot" style="background:transparent;border:1px solid var(--border)"></span> Indisponível / domingo</span>
+    </div>
+    <p class="chosen-note" id="dia-info">Escolha um dia no calendário. Dias riscados estão esgotados ou indisponíveis.</p>
+    <p class="hint" id="aviso-inicio">Os atendimentos começam em 25/01/2027: dezembro e o começo de janeiro aparecem como Esgotado. Use as setas do calendário para ir até o fim de janeiro e escolher um dia a partir de 25/01/2027.</p>
     <div class="horas" id="horas"></div>
   </section>
 
-  <section class="card"><h2>3. Seus dados</h2>
-    <label>Nome completo *</label><input id="nome" autocomplete="name" placeholder="Ex.: Maria Silva Santos">
-    <label>WhatsApp *</label><input id="whats" inputmode="tel" placeholder="(79) 99862-8286">
-    <label>Data de nascimento *</label><input id="nasc" type="date">
+  <section class="step" aria-labelledby="h-dados">
+    <div class="step-head"><span class="step-num" aria-hidden="true">3</span><h2 id="h-dados">Seus dados</h2></div>
+    <p class="step-sub">Preciso dessas informações para reservar o seu horário.</p>
+    <div class="fields">
+      <div class="field"><label for="nome">Nome completo <span style="color:var(--gold)">*</span></label><input id="nome" autocomplete="name" placeholder="Seu nome e sobrenome"></div>
+      <div class="field"><label for="whats">Telefone / WhatsApp <span style="color:var(--gold)">*</span></label><input id="whats" inputmode="tel" autocomplete="tel" placeholder="(79) 99862-8286"></div>
+      <div class="field"><label for="nasc">Data de nascimento <span style="color:var(--gold)">*</span></label><input id="nasc" type="date" autocomplete="bday"><p class="hint">Informação pedida pela Mirian na confirmação do agendamento pelo WhatsApp.</p></div>
+    </div>
     <label style="font-weight:400;font-size:14px"><input type="checkbox" id="lgpd" style="width:auto"> Autorizo o uso dos meus dados (nome, WhatsApp e data de nascimento) só para este agendamento e para a Mirian entrar em contato comigo sobre ele. *</label>
   </section>
 
-  <section class="card"><h2>4. Pagamento</h2>
-    <div id="pag-opcoes"></div>
+  <section class="step" aria-labelledby="h-pag">
+    <div class="step-head"><span class="step-num" aria-hidden="true">4</span><h2 id="h-pag">Como você quer pagar?</h2></div>
+    <p class="step-sub">Escolha a forma de pagamento. Se for Pix, você já vê a chave e o valor certinho.</p>
+    <div id="pag-opcoes" class="pay-options"></div>
     <div id="pag-detalhe"></div>
   </section>
 
-  <section class="card"><h2>5. Resumo</h2><div id="resumo">Escolha o procedimento, o dia e o horário.</div>
-    <button id="confirmar" disabled>Confirmar agendamento</button>
-    <button class="sec" id="baixar-lembrete" disabled>Baixar lembrete</button>
+  <section class="summary" aria-labelledby="h-resumo">
+    <h2 id="h-resumo">Resumo do seu agendamento</h2>
+    <div id="resumo">Escolha o procedimento, o dia e o horário.</div>
+    <div style="display:grid;gap:10px;margin-top:18px">
+      <button id="confirmar">Confirmar agendamento</button>
+      <button class="sec" id="baixar-lembrete" disabled>Baixar lembrete do agendamento</button>
+    </div>
   </section>
 
   <section class="card hidden" id="fim"><h2>Agendamento confirmado!</h2>
@@ -50,7 +80,12 @@
     <button class="sec" id="baixar-confirmacao">Baixar confirmação / comprovante</button>
   </section>
 </main>
-<footer>Agendamento — Mirian Ramos Nail Design &bull; <span id="rodape-end"></span></footer>
+<footer>
+  <div class="f-title">Mirian Ramos — Nail Design</div>
+  <p><span id="rodape-end"></span></p>
+  <p>Seg a sex, 18h30 às 22h &middot; Sábado, 14h às 22h &middot; Domingo fechado</p>
+  <p>WhatsApp: (79) 99862-8286</p>
+</footer>
 
 <div id="modal-pix" class="modal hidden"><div class="box">
   <button class="x" id="fechar-pix" aria-label="Fechar">&times;</button>

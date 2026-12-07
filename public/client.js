@@ -34,11 +34,13 @@ async function init() {
   if (!CFG.ok) return showError('Não foi possível carregar os serviços. Recarregue a página.');
   $('endereco').textContent = CFG.address;
   $('rodape-end').textContent = CFG.address;
+  if (CFG.startDate) $('aviso-inicio').textContent = 'Os atendimentos começam em ' + CFG.startDate.split('-').reverse().join('/') + ': dezembro e o começo de janeiro aparecem como Esgotado. Use as setas do calendário para ir até o fim de janeiro e escolher um dia a partir de ' + CFG.startDate.split('-').reverse().join('/') + '.';
   PHOTOS = (await api('photos')).photos || {};
   renderServices();
   loadProgress();
   await renderCalendar();
   renderPayment();
+  renderResumo();
   ['nome', 'whats', 'nasc', 'lgpd'].forEach((id) => $(id).addEventListener('input', () => { saveProgress(); renderResumo(); }));
   $('recomecar').onclick = () => { localStorage.removeItem(PROGRESS_KEY); location.reload(); };
   $('mes-ant').onclick = () => { monthCursor.setMonth(monthCursor.getMonth() - 1); renderCalendar(); };
@@ -72,7 +74,7 @@ async function renderCalendar() {
   const cal = $('cal'); cal.innerHTML = '';
   ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].forEach((d) => { const s = document.createElement('div'); s.className = 'dow'; s.textContent = d; cal.appendChild(s); });
   const first = new Date(monthCursor.getFullYear(), monthCursor.getMonth(), 1).getDay();
-  for (let i = 0; i < first; i++) cal.appendChild(document.createElement('div'));
+  for (let i = 0; i < first; i++) { const blank = document.createElement('div'); blank.className = 'cal-blank'; cal.appendChild(blank); }
   const daysInMonth = new Date(monthCursor.getFullYear(), monthCursor.getMonth() + 1, 0).getDate();
   for (let d = 1; d <= daysInMonth; d++) {
     const iso = month + '-' + String(d).padStart(2, '0');
@@ -104,36 +106,59 @@ function renderHoras(livres) {
 
 function renderPayment() {
   const box = $('pag-opcoes'); box.innerHTML = '';
-  if (!state.servico) { box.innerHTML = '<p style="color:var(--muted)">Escolha o procedimento para ver as formas de pagamento.</p>'; $('pag-detalhe').innerHTML = ''; return; }
-  const p = state.servico.preco;
+  const p = state.servico ? state.servico.preco : null;
   const opcoes = [
-    { id: 'pix_sinal', label: `Pix — sinal de 50%: ${BRL(p * 0.5)} agora, resto no dia` },
-    { id: 'pix_integral', label: `Pix integral: ${BRL(p)} → ${BRL(p * 0.95)} (5% de desconto)` },
+    { id: 'pix_sinal', label: p ? `Pix — sinal de 50%: ${BRL(p * 0.5)} agora, resto no dia` : 'Pix — sinal de 50% para reservar (resto no dia)' },
+    { id: 'pix_integral', label: p ? `Pix integral: ${BRL(p)} → ${BRL(p * 0.95)} (5% de desconto)` : 'Pix integral com 5% de desconto' },
   ];
   if (!CFG.festiveMode) opcoes.push({ id: 'pagar_no_dia', label: 'Pagar no dia do procedimento (nada agora)' });
   opcoes.forEach((o) => {
     const b = document.createElement('button');
-    b.className = 'hora' + (state.pagamento === o.id ? ' sel' : ''); b.textContent = o.label; b.style.margin = '4px';
+    b.className = 'pay' + (state.pagamento === o.id ? ' sel' : '') + (p ? '' : ' off'); b.textContent = o.label; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(state.pagamento === o.id));
+    // As opções ficam sempre visíveis; sem procedimento escolhido, ficam
+    // acinzentadas e sem valor, em vez de sumirem e a seção parecer vazia.
+    b.disabled = !p;
     b.onclick = () => {
       state.pagamento = o.id; saveProgress(); renderPayment(); renderResumo();
       if (CFG.festiveMode && o.id.startsWith('pix')) $('modal-festivo').classList.remove('hidden');
     };
     box.appendChild(b);
   });
-  $('pag-detalhe').innerHTML = state.pagamento === 'pix_integral'
+  $('pag-detalhe').innerHTML = !p ? '<p class="pay-hint">Escolha o procedimento acima para ativar o pagamento e ver os valores.</p>'
+    : state.pagamento === 'pix_integral'
     ? `<p>Valor original: <b>${BRL(p)}</b> &bull; Com 5% de desconto no Pix: <b>${BRL(p * 0.95)}</b></p>`
     : state.pagamento === 'pix_sinal' ? `<p>Sinal: <b>${BRL(p * 0.5)}</b> (50% do valor cheio, sem desconto). Restante no dia: <b>${BRL(p * 0.5)}</b>.</p>` : '';
 }
 
+function missingItems() {
+  const faltam = [];
+  if (!state.servico) faltam.push('procedimento');
+  if (!state.data) faltam.push('dia');
+  if (!state.hora) faltam.push('horário');
+  if (!$('nome').value.trim()) faltam.push('nome completo');
+  if (!$('whats').value.trim()) faltam.push('WhatsApp');
+  if (!$('nasc').value) faltam.push('data de nascimento');
+  if (!state.pagamento) faltam.push('forma de pagamento');
+  if (!$('lgpd').checked) faltam.push('autorização de uso dos dados (LGPD)');
+  return faltam;
+}
+
 function renderResumo() {
-  const ok = state.servico && state.data && state.hora && $('nome').value.trim() && $('whats').value.trim() && $('nasc').value && state.pagamento && $('lgpd').checked;
-  $('resumo').innerHTML = state.servico ? `<b>${state.servico.nome}</b> — ${BRL(state.servico.preco)}<br>Dia: ${state.data ? state.data.split('-').reverse().join('/') : '—'} às ${state.hora || '—'}<br>Pagamento: ${state.pagamento || '—'}` : 'Escolha o procedimento, o dia e o horário.';
-  $('confirmar').disabled = !ok;
+  const faltam = missingItems();
+  const item = (ok, label, valor) => `<li class="${ok ? 'done' : 'missing'}">${ok ? '✓' : '○'} ${label}${valor ? ': <b>' + valor + '</b>' : ''}</li>`;
+  $('resumo').innerHTML = (state.servico ? `<b>${state.servico.nome}</b> — ${BRL(state.servico.preco)}<br>Dia: ${state.data ? state.data.split('-').reverse().join('/') : '—'} às ${state.hora || '—'}<br>Pagamento: ${state.pagamento === 'pix_sinal' ? 'Pix — sinal de 50%' : state.pagamento === 'pix_integral' ? 'Pix integral (5% de desconto)' : state.pagamento === 'pagar_no_dia' ? 'Pagar no dia' : '—'}` : 'Escolha o procedimento, o dia e o horário.')
+    + `<ul class="check">${item(!!state.servico, 'Procedimento', state.servico ? state.servico.nome : '')}${item(!!state.data, 'Dia', state.data ? state.data.split('-').reverse().join('/') : '')}${item(!!state.hora, 'Horário', state.hora)}${item(!!$('nome').value.trim(), 'Nome completo')}${item(!!$('whats').value.trim(), 'WhatsApp')}${item(!!$('nasc').value, 'Data de nascimento')}${item(!!state.pagamento, 'Pagamento')}${item($('lgpd').checked, 'Autorização de uso dos dados')}</ul>`
+    + (faltam.length ? `<p class="check-falta">Ainda falta: ${faltam.join(', ')}.</p>` : '<p class="check-ok">Tudo pronto — toque em Confirmar agendamento.</p>');
+  // O botão fica sempre clicável: se faltar algo, o toque mostra
+  // exatamente o que falta, em vez de ficar cinza e silencioso.
+  $('confirmar').disabled = false;
   $('baixar-lembrete').disabled = !(state.servico && state.data && state.hora);
 }
 
 async function confirmar() {
   hideError();
+  const faltam = missingItems();
+  if (faltam.length) return showError('Para confirmar, ainda falta: ' + faltam.join(', ') + '.');
   if (!$('lgpd').checked) return showError('Marque a autorização de uso dos seus dados para confirmar o agendamento.');
   const r = await api('book', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ servicoId: state.servico.id, data: state.data, hora: state.hora, nome: $('nome').value, whatsapp: $('whats').value, nascimento: $('nasc').value, pagamento: state.pagamento }) });
   if (!r.ok) {

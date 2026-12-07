@@ -26,10 +26,15 @@ async function init() {
 function enterApp() { $('login-card').classList.add('hidden'); $('app').classList.remove('hidden'); loadAgenda(); loadBloqueados(); loadClientes(); loadRelatorio('mes'); loadFinancas(); loadEstoque(); loadServicos(); loadConfig(); wire(); }
 function wire() {
   document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => {
+    document.querySelectorAll('[data-tab]').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
     document.querySelectorAll('[id^="tab-"]').forEach((s) => s.classList.add('hidden'));
     $('tab-' + b.dataset.tab).classList.remove('hidden');
   });
-  document.querySelectorAll('[data-per]').forEach((b) => b.onclick = () => loadRelatorio(b.dataset.per));
+  document.querySelectorAll('[data-per]').forEach((b) => b.onclick = () => {
+    document.querySelectorAll('[data-per]').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active'); loadRelatorio(b.dataset.per);
+  });
   $('sair').onclick = async () => { await admin('logout', {}); sessionStorage.removeItem(TOKEN_KEY); location.reload(); };
   $('mes-agenda').onchange = loadAgenda;
   $('mes-fin').onchange = loadFinancas;
