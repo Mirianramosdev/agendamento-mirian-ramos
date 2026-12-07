@@ -64,8 +64,28 @@ function wire() {
     $('foto-msg').textContent = r.ok ? 'Foto enviada!' : (r.error || 'Erro ao enviar.');
   };
   $('salvar-config').onclick = async () => {
-    const sets = [['startDate', $('cfg-start').value], ['pixKey', $('cfg-pix').value], ['timePercent', $('cfg-tempo').value], ['calendarId', $('cfg-cal').value], ['festiveMode', $('cfg-festivo').value]];
+    // WhatsApp de atendimento: normaliza para o formato usado nos links
+    // wa.me (só dígitos, com código do país 55 na frente).
+    const normWhats = (v) => {
+      let d = String(v || '').replace(/\D/g, '');
+      if (d.length === 10 || d.length === 11) d = '55' + d;
+      return d;
+    };
+    const formatWhats = (d) => {
+      const x = String(d || '').replace(/\D/g, '').replace(/^55/, '');
+      if (x.length === 11) return '(' + x.slice(0, 2) + ') ' + x.slice(2, 7) + '-' + x.slice(7);
+      if (x.length === 10) return '(' + x.slice(0, 2) + ') ' + x.slice(2, 6) + '-' + x.slice(6);
+      return String(d || '');
+    };
+    const whats = normWhats($('cfg-whats').value);
+    if (whats.length < 12) {
+      $('cfg-msg').textContent = 'Informe um WhatsApp válido com DDD, por exemplo (79) 99862-8286.';
+      return alert('Informe um WhatsApp válido com DDD, por exemplo (79) 99862-8286.');
+    }
+    const whatsDisplay = $('cfg-whats-display').value.trim() || formatWhats(whats);
+    const sets = [['startDate', $('cfg-start').value], ['whatsapp', whats], ['whatsappDisplay', whatsDisplay], ['pixKey', $('cfg-pix').value], ['timePercent', $('cfg-tempo').value], ['calendarId', $('cfg-cal').value], ['festiveMode', $('cfg-festivo').value]];
     for (const [key, value] of sets) { const r = await admin('set-config', { key, value }); if (!r.ok) return alert(r.error); }
+    $('cfg-whats').value = formatWhats(whats); $('cfg-whats-display').value = whatsDisplay;
     $('cfg-msg').textContent = 'Configurações salvas.';
   };
   // Auto-logout ao sair da aba (ela gosta dessa proteção).
@@ -153,6 +173,11 @@ async function loadServicos() {
 async function loadConfig() {
   const r = await admin('get-config', {}); if (!r.ok) return;
   $('cfg-start').value = r.config.startDate || ''; $('cfg-pix').value = r.config.pixKey || '';
+  // WhatsApp de atendimento: o campo mostra o número formatado (com DDD),
+  // e o campo de exibição mostra como ele aparece no site para as clientes.
+  const _w = String(r.config.whatsapp || '').replace(/\D/g, '').replace(/^55/, '');
+  $('cfg-whats').value = _w.length === 11 ? '(' + _w.slice(0, 2) + ') ' + _w.slice(2, 7) + '-' + _w.slice(7) : _w.length === 10 ? '(' + _w.slice(0, 2) + ') ' + _w.slice(2, 6) + '-' + _w.slice(6) : (r.config.whatsapp || '');
+  $('cfg-whats-display').value = r.config.whatsappDisplay || '';
   $('cfg-tempo').value = r.config.timePercent ?? 15; $('cfg-cal').value = r.config.calendarId || '';
   $('cfg-festivo').value = String(!!r.config.festiveMode);
 }

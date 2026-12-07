@@ -35,6 +35,7 @@ async function init() {
   if (!CFG.ok) return showError('Não foi possível carregar os serviços. Recarregue a página.');
   $('endereco').textContent = CFG.address;
   $('rodape-end').textContent = CFG.address;
+  if ($('rodape-whats')) $('rodape-whats').textContent = CFG.whatsappDisplay || '';
   if (CFG.startDate) $('aviso-inicio').textContent = 'Os atendimentos começam em ' + CFG.startDate.split('-').reverse().join('/') + ': dezembro e o começo de janeiro aparecem como Esgotado. Use as setas do calendário para ir até o fim de janeiro e escolher um dia a partir de ' + CFG.startDate.split('-').reverse().join('/') + '.';
   PHOTOS = (await api('photos')).photos || {};
   renderServices();
