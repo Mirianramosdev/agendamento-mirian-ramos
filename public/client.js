@@ -4,6 +4,7 @@
 // com bloqueio atômico — por isso duas clientes não pegam o mesmo horário.
 const $ = (id) => document.getElementById(id);
 const BRL = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
+const escHtml = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let CFG = null, PHOTOS = {};
 let AV = null; // última disponibilidade devolvida pelo servidor (inclui dias bloqueados)
 let state = { servico: null, data: '', hora: '', pagamento: '', pixChoice: '' };
@@ -41,7 +42,7 @@ async function init() {
   await renderCalendar();
   renderPayment();
   renderResumo();
-  ['nome', 'whats', 'nasc', 'lgpd'].forEach((id) => $(id).addEventListener('input', () => { saveProgress(); renderResumo(); }));
+  ['nome', 'whats', 'nasc', 'lgpd'].forEach((id) => $(id).addEventListener('input', () => { saveProgress(); renderPayment(); renderResumo(); }));
   $('recomecar').onclick = () => { localStorage.removeItem(PROGRESS_KEY); location.reload(); };
   $('mes-ant').onclick = () => { monthCursor.setMonth(monthCursor.getMonth() - 1); renderCalendar(); };
   $('mes-prox').onclick = () => { monthCursor.setMonth(monthCursor.getMonth() + 1); renderCalendar(); };
@@ -85,7 +86,7 @@ async function renderCalendar() {
     btn.textContent = d;
     btn.disabled = livres.length === 0;
     btn.title = bloqueado ? 'Indisponível — a Mirian não atende neste dia' : livres.length === 0 ? 'Esgotado' : livres.length + ' horário(s) livre(s)';
-    btn.onclick = () => { state.data = iso; state.hora = ''; saveProgress(); renderCalendar(); renderHoras(livres); renderResumo(); };
+    btn.onclick = () => { state.data = iso; state.hora = ''; saveProgress(); renderCalendar(); renderHoras(livres); renderPayment(); renderResumo(); };
     cal.appendChild(btn);
   }
   if (state.data) renderHoras((av.days && av.days[state.data]) || []);
@@ -99,7 +100,7 @@ function renderHoras(livres) {
   livres.forEach((h) => {
     const b = document.createElement('button');
     b.className = 'hora' + (state.hora === h ? ' sel' : ''); b.textContent = h;
-    b.onclick = () => { state.hora = h; saveProgress(); renderHoras(livres); renderResumo(); };
+    b.onclick = () => { state.hora = h; saveProgress(); renderHoras(livres); renderPayment(); renderResumo(); };
     box.appendChild(b);
   });
 }
@@ -124,10 +125,38 @@ function renderPayment() {
     };
     box.appendChild(b);
   });
-  $('pag-detalhe').innerHTML = !p ? '<p class="pay-hint">Escolha o procedimento acima para ativar o pagamento e ver os valores.</p>'
-    : state.pagamento === 'pix_integral'
-    ? `<p>Valor original: <b>${BRL(p)}</b> &bull; Com 5% de desconto no Pix: <b>${BRL(p * 0.95)}</b></p>`
-    : state.pagamento === 'pix_sinal' ? `<p>Sinal: <b>${BRL(p * 0.5)}</b> (50% do valor cheio, sem desconto). Restante no dia: <b>${BRL(p * 0.5)}</b>.</p>` : '';
+  const detalhe = $('pag-detalhe');
+  if (!p) { detalhe.innerHTML = '<p class="pay-hint">Escolha o procedimento acima para ativar o pagamento e ver os valores.</p>'; return; }
+  if (state.pagamento === 'pix_integral' || state.pagamento === 'pix_sinal') {
+    const valorAgora = state.pagamento === 'pix_sinal' ? p * 0.5 : p * 0.95;
+    const base = state.pagamento === 'pix_integral'
+      ? `<p>Valor original: <b>${BRL(p)}</b> &bull; Com 5% de desconto no Pix: <b>${BRL(p * 0.95)}</b></p>`
+      : `<p>Sinal: <b>${BRL(p * 0.5)}</b> (50% do valor cheio, sem desconto). Restante no dia: <b>${BRL(p * 0.5)}</b>.</p>`;
+    const quando = state.data ? state.data.split('-').reverse().join('/') + (state.hora ? ' às ' + state.hora : '') : '';
+    const nomeCli = $('nome').value.trim();
+    const tipoPix = state.pagamento === 'pix_sinal' ? 'sinal de 50% de ' + state.servico.nome : 'valor integral de ' + state.servico.nome;
+    const msgPix = 'Olá, Mirian! ' + (nomeCli ? 'Sou ' + nomeCli + '. ' : '') + 'Vou pagar ' + BRL(valorAgora) + ' via Pix (' + tipoPix + ')' + (quando ? ' para o dia ' + quando : '') + '. Segue o comprovante:';
+    const whatsPix = 'https://wa.me/' + CFG.whatsapp + '?text=' + encodeURIComponent(msgPix);
+    const msgSemChave = 'Olá, Mirian! ' + (nomeCli ? 'Sou ' + nomeCli + '. ' : '') + 'Quero agendar ' + state.servico.nome + (quando ? ' para o dia ' + quando : '') + ' e pagar via Pix. Qual é a sua chave Pix?';
+    const whatsSemChave = 'https://wa.me/' + CFG.whatsapp + '?text=' + encodeURIComponent(msgSemChave);
+    if (!CFG.pixKey) {
+      detalhe.innerHTML = base
+        + '<div class="aviso"><b>A chave Pix ainda não foi cadastrada.</b> A Mirian ainda não cadastrou a chave Pix nas Configurações da área dela. Enquanto isso, escolha “Pagar no dia do procedimento” ou fale com ela no WhatsApp para combinar o pagamento.</div>'
+        + '<a href="' + whatsSemChave + '" target="_blank" rel="noopener"><button type="button">Falar com a Mirian no WhatsApp</button></a>';
+      return;
+    }
+    detalhe.innerHTML = base
+      + `<div class="pix-detalhe"><p>Valor a pagar agora: <b>${BRL(valorAgora)}</b></p>`
+      + `<p>Chave Pix: <b class="pix-chave">${escHtml(CFG.pixKey)}</b></p>`
+      + `<p><button type="button" class="sec" id="copiar-chave-pag">Copiar chave Pix</button></p>`
+      + '<p><b>Envie o comprovante no WhatsApp da Mirian para confirmar a sua reserva.</b></p>'
+      + '<p><a href="' + whatsPix + '" target="_blank" rel="noopener"><button type="button">Enviar comprovante no WhatsApp</button></a></p></div>';
+    const btnCopiar = $('copiar-chave-pag');
+    if (btnCopiar) btnCopiar.onclick = () => { if (navigator.clipboard) navigator.clipboard.writeText(CFG.pixKey); btnCopiar.textContent = 'Chave copiada!'; };
+    return;
+  }
+  detalhe.innerHTML = state.pagamento === 'pagar_no_dia'
+    ? '<p>Nada a pagar agora — você paga no dia do procedimento.</p>' : '';
 }
 
 function missingItems() {
@@ -173,8 +202,16 @@ async function confirmar() {
   $('fim-texto').innerHTML = `<b>${r.servico}</b> — ${state.data.split('-').reverse().join('/')} às ${state.hora}<br>Valor: ${BRL(r.preco)} &bull; Pagamento: ${r.pagamento === 'pix_sinal' ? 'Sinal 50% Pix ' + BRL(r.valorAgora) : r.pagamento === 'pix_integral' ? 'Pix integral ' + BRL(r.valorAgora) : 'Pagar no dia'}`;
   const msg = encodeURIComponent(`Olá, Mirian! Sou ${$('nome').value.trim()}. Agendei ${r.servico} para ${state.data.split('-').reverse().join('/')} às ${state.hora}. Pagamento: ${r.pagamento}.`);
   $('btn-whats').href = 'https://wa.me/' + r.whatsapp + '?text=' + msg;
+  // Botão "Mandar Oi": mesmo WhatsApp, mensagem começando com Oi, com
+  // nome, serviço, dia/hora e pagamento — para a cliente salvar o contato
+  // da Mirian e confirmar a reserva.
+  const pagLabel = r.pagamento === 'pix_sinal' ? 'Pix — sinal de 50% ' + BRL(r.valorAgora) : r.pagamento === 'pix_integral' ? 'Pix integral ' + BRL(r.valorAgora) : 'Pagar no dia';
+  const msgOi = encodeURIComponent(`Oi, Mirian! Sou ${$('nome').value.trim()}. Agendei ${r.servico} para ${state.data.split('-').reverse().join('/')} às ${state.hora}. Pagamento: ${pagLabel}.`);
+  $('btn-whats-oi').href = 'https://wa.me/' + r.whatsapp + '?text=' + msgOi;
   if (r.pagamento && r.pagamento.startsWith('pix')) {
     $('pix-texto').innerHTML = `Valor a pagar agora: <b>${BRL(r.valorAgora)}</b><br>Chave Pix: <b>${r.pixKey || 'a confirmar com a Mirian'}</b>`;
+    const msgPix = encodeURIComponent(`Oi, Mirian! Sou ${$('nome').value.trim()}. Agendei ${r.servico} para ${state.data.split('-').reverse().join('/')} às ${state.hora}. Pagamento: ${pagLabel}. Segue o comprovante do Pix.`);
+    $('btn-whats-pix').href = 'https://wa.me/' + r.whatsapp + '?text=' + msgPix;
     $('modal-pix').classList.remove('hidden');
   }
   if (!r.calendarOk) $('fim-texto').innerHTML += '<br><span style="color:var(--muted)">(A Mirian vai confirmar o evento na agenda dela.)</span>';

@@ -162,6 +162,9 @@ input[type="checkbox"]{width:auto;min-height:0}
 .pay.sel{border-color:var(--gold);background:#f7ecc4;box-shadow:inset 0 0 0 1px var(--gold)}
 .pay.off,.pay:disabled{opacity:.62;cursor:not-allowed;background:var(--bg-soft)}
 .pay-hint{color:var(--muted);font-size:.95rem;margin:8px 0 0}
+.pix-detalhe{margin-top:10px}
+.pix-detalhe p{margin:8px 0}
+.pix-chave{word-break:break-all}
 .check{list-style:none;margin:14px 0 0;padding:12px 0 0;border-top:1px solid rgba(244,238,216,.22);display:grid;gap:5px;font-size:.95rem}
 .check li.done{color:#fff}
 .check li.missing{color:#d9d2ae}
@@ -222,6 +225,13 @@ td,th{border-bottom:1px solid #eee;padding:8px 4px;text-align:left}
 .hidden{display:none}
 .aviso{background:#fff3cd;border:1px solid #e6c87a;border-radius:10px;padding:12px;margin:10px 0}
 .erro{background:#ffe1de;border:1px solid #e8a49e;border-radius:10px;padding:12px;margin:10px 0;color:var(--danger)}
+/* Alerta vermelho do WhatsApp na confirmação e no modal Pix: fundo vermelho
+   suave, letra vermelha escura, bem visível, dentro da paleta do site. */
+.alerta-whats{background:#ffe1de;border:1.5px solid #e8a49e;border-radius:12px;padding:14px;margin:14px 0;color:var(--danger);font-size:1.05rem;line-height:1.45}
+.alerta-whats b{color:var(--danger)}
+button.whats{background:#1faa55}
+a#btn-whats-oi,a#btn-whats-pix{display:block;margin:6px 0 12px}
+a#btn-whats-oi button,a#btn-whats-pix button{width:100%}
 .okmsg{background:#e2f0d9;border:1px solid #9ec98a;border-radius:10px;padding:12px;margin:10px 0}
 footer{margin-top:30px;text-align:center;color:var(--muted);font-size:.95rem;padding:20px}
 footer .f-title{font-family:Georgia,"Times New Roman",serif;font-size:1.2rem;color:var(--olive-dark);font-weight:600}
