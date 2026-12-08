@@ -168,6 +168,14 @@ function setupNotificacoes() {
 // Agendamento manual: a Mirian agenda pela cliente que pediu no WhatsApp
 // ou pessoalmente e não sabe usar o site. Preenche o formulário com os
 // dados que a cliente mandou e o horário fica bloqueado como no site.
+// Mostra/esconde o formulário de agendar para alguém, atrás do botão "+".
+// A lista de agendamentos é o que ela vê primeiro na aba Agenda; o
+// formulário só aparece quando ela toca em "+ Novo agendamento".
+function mostrarFormNovo(mostrar) {
+  $('form-novo-agendamento').classList.toggle('hidden', !mostrar);
+  $('novo-toggle').textContent = mostrar ? '− Fechar' : '+ Novo agendamento';
+  if (mostrar) $('novo-sucesso').classList.add('hidden');
+}
 async function setupNovoAgendamento() {
   const rs = await admin('services', {});
   if (rs.ok) {
@@ -220,9 +228,12 @@ async function setupNovoAgendamento() {
       err.textContent = r.error || 'Não foi possível agendar.';
       msg.innerHTML = ''; msg.appendChild(err); return;
     }
-    const ok = document.createElement('div'); ok.className = 'okmsg';
-    ok.textContent = 'Agendamento criado: ' + r.servico + ' — ' + data.split('-').reverse().join('/') + ' às ' + hora + ' — ' + nome + '.';
-    msg.innerHTML = ''; msg.appendChild(ok);
+    const textoOk = 'Agendamento criado: ' + r.servico + ' — ' + data.split('-').reverse().join('/') + ' às ' + hora + ' — ' + nome + '.';
+    msg.innerHTML = '';
+    // Mostra a confirmação fora do formulário e fecha o formulário:
+    // a lista da Agenda, com a reserva nova, é o que ela vê.
+    const suc = $('novo-sucesso'); suc.textContent = textoOk; suc.classList.remove('hidden');
+    mostrarFormNovo(false);
     $('novo-data').value = ''; $('novo-hora').innerHTML = '';
     const ph = document.createElement('option'); ph.value = ''; ph.textContent = 'Escolha a data primeiro'; $('novo-hora').appendChild(ph);
     $('novo-nome').value = ''; $('novo-whats').value = ''; $('novo-nasc').value = ''; $('novo-pago').checked = false;
@@ -243,6 +254,8 @@ function wire() {
     b.classList.add('active'); loadRelatorio(b.dataset.per);
   });
   $('sair').onclick = async () => { await admin('logout', {}); sessionStorage.removeItem(TOKEN_KEY); location.reload(); };
+  $('novo-toggle').onclick = () => mostrarFormNovo($('form-novo-agendamento').classList.contains('hidden'));
+  $('novo-cancelar').onclick = () => { mostrarFormNovo(false); $('novo-msg').innerHTML = ''; };
   $('mes-agenda').onchange = loadAgenda;
   $('mes-ant').onclick = () => mudarMesAgenda(-1);
   $('mes-prox').onclick = () => mudarMesAgenda(1);
@@ -268,6 +281,51 @@ function wire() {
     for (const data of dias) { const r = await admin('unblock-date', { data }); if (r.ok) ok++; else erro = r.error || 'Erro ao desbloquear.'; }
     bloqSelecionados.clear();
     $('bloq-msg').textContent = ok ? ok + (ok === 1 ? ' dia liberado: as clientes já podem agendar nele.' : ' dias liberados: as clientes já podem agendar neles.') : erro;
+    loadBloqueados();
+  };
+  // Bloquear / desbloquear um período inteiro de uma vez (ex.: do dia 1
+  // ao dia 14): uma chamada à API por dia, em sequência, pulando os
+  // domingos — o studio já é fechado no domingo. Período máximo de 31 dias.
+  const diasDoPeriodo = () => {
+    const msg = $('bloq-periodo-msg');
+    const de = $('bloq-de').value, ate = $('bloq-ate').value;
+    if (!de || !ate) { msg.textContent = 'Escolha o primeiro dia (De) e o último dia (Até) do período.'; return null; }
+    if (ate < de) { msg.textContent = 'A data final (Até) precisa ser igual ou depois da data inicial (De).'; return null; }
+    const hoje = bloqHoje();
+    if (de < hoje) { msg.textContent = 'O período não pode começar num dia que já passou.'; return null; }
+    const [y1, m1, d1] = de.split('-').map(Number);
+    const [y2, m2, d2] = ate.split('-').map(Number);
+    const inicio = new Date(y1, m1 - 1, d1), fim = new Date(y2, m2 - 1, d2);
+    const totalDias = Math.round((fim - inicio) / 86400000) + 1;
+    if (totalDias > 31) { msg.textContent = 'Escolha um período de até 31 dias.'; return null; }
+    const dias = [];
+    for (let d = new Date(inicio); d <= fim; d.setDate(d.getDate() + 1)) {
+      if (d.getDay() === 0) continue; // domingo: studio fechado, não precisa bloquear
+      dias.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'));
+    }
+    return { dias, de, ate };
+  };
+  const fmtBR = (iso) => iso.split('-').reverse().join('/');
+  $('bloquear-periodo').onclick = async () => {
+    const p = diasDoPeriodo(); if (!p) return;
+    const msg = $('bloq-periodo-msg');
+    const dias = p.dias.filter((iso) => !bloqLista.includes(iso));
+    if (!dias.length) { msg.textContent = 'Todos os dias desse período já estão bloqueados.'; return; }
+    let ok = 0, erro = '';
+    for (const data of dias) { const r = await admin('block-date', { data }); if (r.ok) ok++; else erro = r.error || 'Erro ao bloquear.'; }
+    msg.textContent = ok ? ok + (ok === 1 ? ' dia bloqueado: ' : ' dias bloqueados: ') + 'de ' + fmtBR(p.de) + ' a ' + fmtBR(p.ate) + ', exceto domingos.' : erro;
+    $('bloq-de').value = ''; $('bloq-ate').value = '';
+    loadBloqueados();
+  };
+  $('desbloquear-periodo').onclick = async () => {
+    const p = diasDoPeriodo(); if (!p) return;
+    const msg = $('bloq-periodo-msg');
+    const dias = p.dias.filter((iso) => bloqLista.includes(iso));
+    if (!dias.length) { msg.textContent = 'Nenhum dia desse período está bloqueado.'; return; }
+    let ok = 0, erro = '';
+    for (const data of dias) { const r = await admin('unblock-date', { data }); if (r.ok) ok++; else erro = r.error || 'Erro ao desbloquear.'; }
+    msg.textContent = ok ? ok + (ok === 1 ? ' dia liberado: ' : ' dias liberados: ') + 'de ' + fmtBR(p.de) + ' a ' + fmtBR(p.ate) + '.' : erro;
+    $('bloq-de').value = ''; $('bloq-ate').value = '';
     loadBloqueados();
   };
   $('add-despesa').onclick = async () => {
@@ -454,18 +512,56 @@ async function loadBloqueados() {
 async function loadClientes() {
   const r = await admin('clients', {}); if (!r.ok) return;
   $('lista-clientes').innerHTML = r.clients.length ? '' : '<p>Nenhuma cliente ainda.</p>';
+  // Uma cliente por cartão, só com os dados dela — nunca a lista de
+  // agendamentos (os agendamentos ficam na aba Agenda). As clientes de
+  // teste que aparecem aqui (ex.: "Teste Xodó Silva") vêm dos agendamentos
+  // de teste e são dados esperados, não um erro.
   r.clients.forEach((c) => {
     const div = document.createElement('div');
-    div.innerHTML = `<b>${c.nome}</b> ${c.aniversarioHoje ? '<span class="badge rosa">Aniversário</span>' : ''} ${c.manutencaoAtrasada ? '<span class="badge verm">Manutenção em atraso</span>' : ''} ${c.fidelizada ? '<span class="badge verde">Fidelizada</span>' : ''}<br>Último procedimento há ${c.diasDesdeUltima} dia(s) (${c.ultimoServico}) &bull; ${c.total} serviço(s), ${c.manutencoes} manutenção(ões) &bull; Faltam ${c.manutencoesParaGratis} manutenção(ões) para ganhar 1 grátis`;
+    div.className = 'agenda-card';
+    const head = document.createElement('div');
+    head.className = 'agenda-card-head';
+    const nome = document.createElement('span');
+    nome.className = 'agenda-card-name';
+    nome.textContent = c.nome;
+    head.appendChild(nome);
+    const selos = document.createElement('span');
+    selos.className = 'agenda-card-badges';
+    const addSelo = (classe, texto) => { const s = document.createElement('span'); s.className = 'badge ' + classe; s.textContent = texto; selos.appendChild(s); };
+    if (c.aniversarioHoje) addSelo('rosa', '🎂 Aniversário');
+    if (c.manutencaoAtrasada) addSelo('verm', 'Manutenção em atraso');
+    else if (c.manutencaoChegando) addSelo('oliva', 'Manutenção chegando');
+    if (c.fidelizada) addSelo('verde', 'Fidelizada');
+    head.appendChild(selos);
+    div.appendChild(head);
+    const linhas = document.createElement('div');
+    linhas.className = 'agenda-card-rows';
+    const addLinha = (rotulo, valor) => {
+      const row = document.createElement('div');
+      row.className = 'agenda-row';
+      const rot = document.createElement('span'); rot.className = 'agenda-row-label'; rot.textContent = rotulo;
+      const val = document.createElement('span'); val.className = 'agenda-row-value'; val.textContent = valor;
+      row.appendChild(rot); row.appendChild(val);
+      linhas.appendChild(row);
+    };
+    addLinha('WhatsApp', fmtWhatsBR(c.whatsapp));
+    if (c.nascimento) addLinha('Data de nascimento', fmtDataBR(c.nascimento));
+    addLinha('Último procedimento', c.ultimoServico ? c.ultimoServico + ' — há ' + c.diasDesdeUltima + ' dia(s)' : '—');
+    addLinha('Total de serviços', String(c.total));
+    addLinha('Manutenções', c.manutencoes + (c.manutencoesGratis ? ' (' + c.manutencoesGratis + ' grátis já ganha(s))' : '') + ' — faltam ' + c.manutencoesParaGratis + ' para ganhar 1 grátis');
+    div.appendChild(linhas);
+    const acoes = document.createElement('div');
+    acoes.className = 'agenda-card-actions';
     const mk = (txt, msg) => { const a = document.createElement('a'); a.href = waLink(c.whatsapp, msg); a.target = '_blank'; a.innerHTML = `<button class="sec">${txt}</button>`; return a; };
-    div.append(
+    acoes.append(
       mk('Parabéns', `Parabéns pelo seu aniversário, ${c.nome.split(' ')[0]}! Que seu dia seja lindo! Beijos, Mirian Ramos Nail Design`),
       mk('Manutenção', `Olá, ${c.nome.split(' ')[0]}! Já faz ${c.diasDesdeUltima} dias do seu último procedimento. Que tal agendar sua manutenção? Mirian Ramos Nail Design`),
       mk('Boas-vindas', `Olá, ${c.nome.split(' ')[0]}! Seja bem-vinda ao studio da Mirian Ramos Nail Design!`)
     );
     const apagarCliente = document.createElement('button'); apagarCliente.className = 'sec'; apagarCliente.textContent = 'Apagar dados da cliente (LGPD)';
     apagarCliente.onclick = async () => { if (confirm('Apagar TODOS os dados desta cliente (todas as reservas dela)? Isso não pode ser desfeito.')) { const r = await admin('delete-client', { nome: c.nome, nascimento: c.nascimento, whatsapp: c.whatsapp }); alert(r.ok ? `Apagadas ${r.apagados} reserva(s).` : 'Erro ao apagar.'); loadClientes(); loadAgenda(); } };
-    div.appendChild(apagarCliente);
+    acoes.appendChild(apagarCliente);
+    div.appendChild(acoes);
     $('lista-clientes').appendChild(div);
   });
 }

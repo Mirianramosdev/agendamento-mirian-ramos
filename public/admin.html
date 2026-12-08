@@ -7,8 +7,8 @@
 <meta name="theme-color" content="#f1e7c8">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="Mirian Ramos">
-<link rel="manifest" href="/manifest.json">
+<meta name="apple-mobile-web-app-title" content="Área da Mirian">
+<link rel="manifest" href="/manifest-admin.json">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <title>Área da Mirian — Agendamentos</title>
 <link rel="stylesheet" href="/style.css">
@@ -41,21 +41,25 @@
 
     <section class="step" id="tab-agenda">
       <div class="step-head"><span class="step-num" aria-hidden="true">✦</span><h2>Agenda</h2></div>
+      <button id="novo-toggle" type="button">+ Novo agendamento</button>
+      <p id="novo-sucesso" class="okmsg hidden"></p>
+      <div id="form-novo-agendamento" class="hidden">
+        <h3>Adicionar agendamento</h3>
+        <p class="step-sub">Para a cliente que pediu no WhatsApp ou pessoalmente e não sabe usar o site: ela manda os dados pra você e você agenda aqui. O horário fica bloqueado para as outras clientes, como no agendamento feito no site.</p>
+        <label for="novo-svc">Procedimento</label><select id="novo-svc"></select>
+        <label for="novo-data">Data</label><input id="novo-data" type="date">
+        <label for="novo-hora">Horário</label><select id="novo-hora"><option value="">Escolha a data primeiro</option></select>
+        <label for="novo-nome">Nome completo</label><input id="novo-nome" placeholder="Ex.: Maria Silva Santos">
+        <label for="novo-whats">WhatsApp</label><input id="novo-whats" inputmode="tel" placeholder="(79) 99862-8286">
+        <label for="novo-nasc">Data de nascimento</label><input id="novo-nasc" type="date">
+        <label for="novo-pag">Pagamento</label><select id="novo-pag"><option value="pix_sinal">Pix — sinal de 50% (resto no dia)</option><option value="pix_integral">Pix integral (5% de desconto)</option><option value="pagar_no_dia">Pagar no dia do procedimento</option></select>
+        <label><input type="checkbox" id="novo-pago" style="width:auto"> Já foi pago</label><br>
+        <button id="novo-agendar">Agendar</button> <button id="novo-cancelar" class="sec" type="button">Cancelar</button><span id="novo-msg"></span>
+      </div>
       <label for="mes-agenda">Mês</label>
       <div class="mes-nav"><button class="cal-nav" id="mes-ant" type="button" aria-label="Mês anterior">‹</button><div class="cal-title" id="mes-agenda-nome"></div><button class="cal-nav" id="mes-prox" type="button" aria-label="Próximo mês">›</button></div>
       <input id="mes-agenda" type="month">
       <p class="step-sub" id="agenda-resumo"></p>
-      <h3>Adicionar agendamento</h3>
-      <p class="step-sub">Para a cliente que pediu no WhatsApp ou pessoalmente e não sabe usar o site: ela manda os dados pra você e você agenda aqui. O horário fica bloqueado para as outras clientes, como no agendamento feito no site.</p>
-      <label for="novo-svc">Procedimento</label><select id="novo-svc"></select>
-      <label for="novo-data">Data</label><input id="novo-data" type="date">
-      <label for="novo-hora">Horário</label><select id="novo-hora"><option value="">Escolha a data primeiro</option></select>
-      <label for="novo-nome">Nome completo</label><input id="novo-nome" placeholder="Ex.: Maria Silva Santos">
-      <label for="novo-whats">WhatsApp</label><input id="novo-whats" inputmode="tel" placeholder="(79) 99862-8286">
-      <label for="novo-nasc">Data de nascimento</label><input id="novo-nasc" type="date">
-      <label for="novo-pag">Pagamento</label><select id="novo-pag"><option value="pix_sinal">Pix — sinal de 50% (resto no dia)</option><option value="pix_integral">Pix integral (5% de desconto)</option><option value="pagar_no_dia">Pagar no dia do procedimento</option></select>
-      <label><input type="checkbox" id="novo-pago" style="width:auto"> Já foi pago</label><br>
-      <button id="novo-agendar">Agendar</button><span id="novo-msg"></span>
       <h3>Agendamentos</h3>
       <div id="lista-agenda"></div>
     </section>
@@ -71,12 +75,20 @@
       <button id="bloquear-dia" class="btn-verm hidden">Bloquear os dias selecionados</button>
       <button id="desbloquear-dia" class="btn-verde hidden">Desbloquear os dias selecionados</button>
       <span id="bloq-msg"></span>
+      <h3>Bloquear um período</h3>
+      <p class="step-sub">Para bloquear uma semana inteira ou vários dias de uma vez, sem tocar um por um: escolha o primeiro e o último dia do período. Os domingos não entram, porque o studio já é fechado no domingo.</p>
+      <label for="bloq-de">De</label><input id="bloq-de" type="date">
+      <label for="bloq-ate">Até</label><input id="bloq-ate" type="date">
+      <button id="bloquear-periodo" class="btn-verm">Bloquear este período</button>
+      <button id="desbloquear-periodo" class="btn-verde">Desbloquear este período</button>
+      <span id="bloq-periodo-msg"></span>
       <h3>Dias bloqueados</h3><div id="lista-bloqueados"></div>
       <p class="step-sub">Bloquear um dia só impede novas reservas. Se já houver agendamento nesse dia, ele continua valendo — cancele na aba Agenda se precisar.</p>
     </section>
 
     <section class="step hidden" id="tab-clientes">
       <div class="step-head"><span class="step-num" aria-hidden="true">✦</span><h2>Clientes</h2></div>
+      <p class="step-sub">Aqui ficam as suas clientes — cada uma uma só vez, com os dados dela. Os agendamentos ficam na aba Agenda.</p>
       <div id="lista-clientes"></div>
     </section>
 
