@@ -7,7 +7,7 @@ const { kv } = require('@vercel/kv');
 const crypto = require('crypto');
 
 const DEFAULT_CONFIG = {
-  startDate: '2027-01-25', // início dos atendimentos — a Mirian muda na admin
+  startDate: '2026-12-08', // início dos atendimentos — a Mirian atende já em dezembro (mudou 2026-12-08)
   whatsapp: '5579998628286',
   whatsappDisplay: '(79) 99862-8286',
   address: 'Rua Santa Fé, 242S, Centro, Lucas do Rio Verde, CEP 78460-019',
@@ -36,7 +36,7 @@ const uid = () => 'id-' + Date.now().toString(36) + '-' + crypto.randomBytes(4).
 const money = (n) => Math.round(Number(n || 0) * 100) / 100;
 const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const monthKey = (iso) => String(iso).slice(0, 7);
-const normName = (s) => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
+const normName = (s) => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
 const normPhone = (s) => String(s || '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
 const parseDate = (iso) => { const p = String(iso).split('-'); return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])); };
 function send(res, status, obj) { res.status(status).json(obj); }
