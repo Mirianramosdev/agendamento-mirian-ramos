@@ -13,22 +13,33 @@ const { put } = require('@vercel/blob');
 
 async function clients_() {
   const bookings = (await L.listBookings()).filter((b) => !b.cancelado);
+  const hoje = L.todayStr();
   const map = {};
   for (const b of bookings) {
     const key = L.normName(b.nome) + '|' + b.nascimento + '|' + L.normPhone(b.whatsapp);
-    const c = map[key] || { nome: b.nome, whatsapp: b.whatsapp, nascimento: b.nascimento, total: 0, manutencoes: 0, ultima: '', ultimoServico: '' };
+    const c = map[key] || { nome: b.nome, whatsapp: b.whatsapp, nascimento: b.nascimento, total: 0, manutencoes: 0, ultima: '', ultimoServico: '', proxima: '', proximoServico: '' };
     c.total++;
     const svc = await L.getService(b.servicoId);
     if (svc && svc.ehManutencao) c.manutencoes++;
-    if (!c.ultima || b.data > c.ultima) { c.ultima = b.data; c.ultimoServico = b.servico; }
+    // "Último" só conta o que já aconteceu; o que ainda vai acontecer é
+    // "próximo" — nunca "há -49 dia(s)".
+    if (b.data <= hoje) {
+      if (!c.ultima || b.data > c.ultima) { c.ultima = b.data; c.ultimoServico = b.servico; }
+    } else if (!c.proxima || b.data < c.proxima) {
+      c.proxima = b.data; c.proximoServico = b.servico;
+    }
     map[key] = c;
   }
   const today = new Date();
   return Object.values(map).map((c) => {
-    const dias = Math.floor((today - L.parseDate(c.ultima)) / 86400000);
+    // diasDesdeUltima é null quando ela só tem agendamento futuro (ou
+    // nenhum): nunca negativo. A manutenção em atraso só olha o último
+    // procedimento que já aconteceu.
+    const dias = c.ultima ? Math.floor((today - L.parseDate(c.ultima)) / 86400000) : null;
+    const proximoEmDias = c.proxima ? Math.ceil((L.parseDate(c.proxima) - today) / 86400000) : null;
     const nasc = L.parseDate(c.nascimento);
-    return { ...c, diasDesdeUltima: dias, aniversarioHoje: nasc.getMonth() === today.getMonth() && nasc.getDate() === today.getDate(),
-      manutencaoAtrasada: dias > 20, manutencaoChegando: dias >= 15 && dias <= 20,
+    return { ...c, diasDesdeUltima: dias, proximoEmDias, aniversarioHoje: nasc.getMonth() === today.getMonth() && nasc.getDate() === today.getDate(),
+      manutencaoAtrasada: dias !== null && dias > 20, manutencaoChegando: dias !== null && dias >= 15 && dias <= 20,
       fidelizada: c.total >= 3, manutencoesGratis: Math.floor(c.manutencoes / 8), manutencoesParaGratis: 8 - (c.manutencoes % 8) };
   }).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
 }
