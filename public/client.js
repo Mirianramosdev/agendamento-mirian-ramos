@@ -36,7 +36,10 @@ async function init() {
   $('endereco').textContent = CFG.address;
   $('rodape-end').textContent = CFG.address;
   if ($('rodape-whats')) $('rodape-whats').textContent = CFG.whatsappDisplay || '';
-  if (CFG.startDate) $('aviso-inicio').textContent = 'Os atendimentos começam em ' + CFG.startDate.split('-').reverse().join('/') + ': dezembro e o começo de janeiro aparecem como Esgotado. Use as setas do calendário para ir até o fim de janeiro e escolher um dia a partir de ' + CFG.startDate.split('-').reverse().join('/') + '.';
+  // Aviso de início só aparece se os atendimentos começarem no futuro.
+  // Como a Mirian já atende em dezembro, o aviso fica escondido.
+  if (CFG.startDate && CFG.startDate > new Date().toISOString().slice(0, 10)) $('aviso-inicio').textContent = 'Os atendimentos começam em ' + CFG.startDate.split('-').reverse().join('/') + '.';
+  else $('aviso-inicio').classList.add('hidden');
   PHOTOS = (await api('photos')).photos || {};
   renderServices();
   loadProgress();
