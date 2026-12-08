@@ -118,6 +118,10 @@ module.exports = async (req, res) => {
       await L.saveBooking(booking);
       let calendarOk = false;
       try { const evId = await L.createCalendarEvent(cfg, booking); if (evId) { booking.eventId = evId; await L.saveBooking(booking); calendarOk = true; } } catch (e) { calendarOk = false; }
+      // Avisa a Mirian no celular (push). Melhor esforço, com limite de
+      // 2,5 s: se falhar ou demorar, a reserva já está salva — o agendamento
+      // nunca falha por causa da notificação.
+      try { await Promise.race([L.notifyBooking(booking), new Promise((r) => setTimeout(r, 2500))]); } catch (e) {}
       return L.send(res, 200, { ok: true, bookingId: id, servico: svc.nome, preco, valorAgora, pagamento: body.pagamento, calendarOk });
     }
     // Dias bloqueados: só a Mirian (com senha) vê e muda esta lista.
