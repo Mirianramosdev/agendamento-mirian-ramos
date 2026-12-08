@@ -1,8 +1,10 @@
 // api/admin.js — API privada da Mirian (tudo exige token de sessão, menos
 // status / criar-senha-no-primeiro-acesso / login).
 // POST { action, token?, ... }
-// Ações: status, create-password, login, logout, bookings, mark-paid,
-// cancel-booking, delete-booking, delete-client, retry-calendar, clients,
+// Ações: status, create-password, login, logout, bookings, blocked-dates,
+// block-date, unblock-date, mark-paid,
+// cancel-booking, delete-booking, delete-client, retry-calendar, admin-book,
+// clients, report, finance, add-expense, expenses, stock, stock-save, stock-delete,
 // report, finance, add-expense, expenses, stock, stock-save, stock-delete,
 // services, service-save, get-config, set-config, upload-photo
 // GET ?action=status -> { hasPassword }
@@ -77,6 +79,52 @@ module.exports = async (req, res) => {
       if (body.month) list = list.filter((b) => L.monthKey(b.data) === body.month);
       return L.send(res, 200, { ok: true, bookings: list });
     }
+    // Agendamento manual feito pela Mirian (cliente que pediu no WhatsApp
+    // ou pessoalmente e não sabe usar o site): cria a reserva exatamente
+    // como a pública — mesmas validações, mesmo bloqueio atômico do horário,
+    // mesmo cálculo de preço e mesma tentativa de evento no Google Agenda.
+    // body: { servicoId, data, hora, nome, whatsapp, nascimento, pagamento, pago? }
+    if (action === 'admin-book') {
+      const svc = await L.getService(String(body.servicoId || ''));
+      if (!svc || !svc.ativo) return L.send(res, 400, { ok: false, error: 'Serviço inválido ou indisponível.' });
+      if (cfg.festiveMode && body.pagamento === 'pagar_no_dia')
+        return L.send(res, 400, { ok: false, error: 'No modo festivo, a reserva é só com Pix (sinal de 50% ou valor integral).' });
+      if (!['pix_sinal', 'pix_integral', 'pagar_no_dia'].includes(body.pagamento))
+        return L.send(res, 400, { ok: false, error: 'Forma de pagamento inválida.' });
+      const nome = String(body.nome || '').trim();
+      const whats = L.normPhone(body.whatsapp);
+      const nasc = String(body.nascimento || '');
+      if (nome.split(/\s+/).length < 2) return L.send(res, 400, { ok: false, error: 'Informe o nome completo.' });
+      if (whats.length < 10 || whats.length > 11) return L.send(res, 400, { ok: false, error: 'WhatsApp inválido.' });
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(nasc)) return L.send(res, 400, { ok: false, error: 'Informe a data de nascimento.' });
+      const data = String(body.data || ''), hora = String(body.hora || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return L.send(res, 400, { ok: false, error: 'Data inválida.' });
+      if (data < L.todayStr()) return L.send(res, 400, { ok: false, error: 'Essa data já passou.' });
+      if (data < cfg.startDate) return L.send(res, 400, { ok: false, error: 'Os atendimentos começam em ' + cfg.startDate + '.' });
+      if (await L.isBlockedDate(data)) return L.send(res, 400, { ok: false, error: 'Esse dia está indisponível — a Mirian não atende nessa data. Escolha outro dia.' });
+      if (!(L.SLOTS[L.parseDate(data).getDay()] || []).includes(hora))
+        return L.send(res, 400, { ok: false, error: 'Horário indisponível nesse dia (domingo fechado).' });
+
+      // Preço SEMPRE do servidor — nunca do que veio do navegador.
+      const preco = L.money(svc.preco);
+      const valorAgora = body.pagamento === 'pix_sinal' ? L.money(preco * 0.5) : body.pagamento === 'pix_integral' ? L.money(preco * 0.95) : 0;
+      const id = L.uid();
+
+      // BLOQUEIO ATÔMICO: só uma reserva consegue gravar a chave do horário.
+      const claimed = await L.kv.set('slot:' + data + '|' + hora, id, { nx: true });
+      if (!claimed) return L.send(res, 409, { ok: false, error: 'Esse horário já está reservado. Escolha outro horário.' });
+
+      const booking = { id, data, hora, servicoId: svc.id, servico: svc.nome, preco, nome, whatsapp: whats, nascimento: nasc, pagamento: body.pagamento, valorAgora, status: 'confirmado', pago: !!body.pago, eventId: '', cancelado: false, origem: 'admin', criadoEm: new Date().toISOString() };
+      await L.saveBooking(booking);
+      let calendarOk = false;
+      try { const evId = await L.createCalendarEvent(cfg, booking); if (evId) { booking.eventId = evId; await L.saveBooking(booking); calendarOk = true; } } catch (e) { calendarOk = false; }
+      return L.send(res, 200, { ok: true, bookingId: id, servico: svc.nome, preco, valorAgora, pagamento: body.pagamento, calendarOk });
+    }
+    // Dias bloqueados: só a Mirian (com senha) vê e muda esta lista.
+    // A API pública nunca devolve nada além das datas bloqueadas em si.
+    if (action === 'blocked-dates') return L.send(res, 200, { ok: true, blocked: await L.listBlockedDates() });
+    if (action === 'block-date') return L.send(res, 200, await L.blockDate(String(body.data || '')));
+    if (action === 'unblock-date') return L.send(res, 200, await L.unblockDate(String(body.data || '')));
     if (action === 'mark-paid') {
       const b = await L.getBooking(body.bookingId); if (!b) return L.send(res, 404, { ok: false, error: 'Reserva não encontrada.' });
       b.pago = !!body.pago; await L.saveBooking(b); return L.send(res, 200, { ok: true });
