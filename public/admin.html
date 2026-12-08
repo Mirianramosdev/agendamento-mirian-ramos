@@ -41,7 +41,10 @@
 
     <section class="step" id="tab-agenda">
       <div class="step-head"><span class="step-num" aria-hidden="true">✦</span><h2>Agenda</h2></div>
-      <label for="mes-agenda">Mês</label><input id="mes-agenda" type="month">
+      <label for="mes-agenda">Mês</label>
+      <div class="mes-nav"><button class="cal-nav" id="mes-ant" type="button" aria-label="Mês anterior">‹</button><div class="cal-title" id="mes-agenda-nome"></div><button class="cal-nav" id="mes-prox" type="button" aria-label="Próximo mês">›</button></div>
+      <input id="mes-agenda" type="month">
+      <p class="step-sub" id="agenda-resumo"></p>
       <h3>Adicionar agendamento</h3>
       <p class="step-sub">Para a cliente que pediu no WhatsApp ou pessoalmente e não sabe usar o site: ela manda os dados pra você e você agenda aqui. O horário fica bloqueado para as outras clientes, como no agendamento feito no site.</p>
       <label for="novo-svc">Procedimento</label><select id="novo-svc"></select>
@@ -60,8 +63,14 @@
     <section class="step hidden" id="tab-bloqueados">
       <div class="step-head"><span class="step-num" aria-hidden="true">✦</span><h2>Dias bloqueados</h2></div>
       <p class="step-sub">Quando você não quiser atender num dia específico, bloqueie o dia aqui: nenhuma cliente consegue agendar nesse dia, e ele aparece como indisponível no calendário dela.</p>
-      <label for="bloq-data">Dia para bloquear</label><input id="bloq-data" type="date">
-      <button id="bloquear-dia">Bloquear este dia</button><span id="bloq-msg"></span>
+      <p class="step-sub">Toque nos dias do calendário para selecionar — pode marcar vários dias de uma vez. Um ✕ vermelho aparece sobre o dia bloqueado. Depois toque em <b>Bloquear os dias selecionados</b>. Para liberar dias já bloqueados, toque neles e depois em <b>Desbloquear os dias selecionados</b>.</p>
+      <div class="cal-head"><button class="cal-nav" id="bloq-ant" type="button" aria-label="Mês anterior">‹</button><div class="cal-title" id="bloq-mes"></div><button class="cal-nav" id="bloq-prox" type="button" aria-label="Próximo mês">›</button></div>
+      <div class="cal-grid" id="bloq-cal"></div>
+      <p class="cal-legend"><span><span class="dot" style="background:#c62828"></span> Dia bloqueado (✕)</span><span><span class="dot" style="background:var(--olive)"></span> Dia selecionado</span></p>
+      <p id="bloq-selecionado">Toque nos dias do calendário para selecionar.</p>
+      <button id="bloquear-dia" class="btn-verm hidden">Bloquear os dias selecionados</button>
+      <button id="desbloquear-dia" class="btn-verde hidden">Desbloquear os dias selecionados</button>
+      <span id="bloq-msg"></span>
       <h3>Dias bloqueados</h3><div id="lista-bloqueados"></div>
       <p class="step-sub">Bloquear um dia só impede novas reservas. Se já houver agendamento nesse dia, ele continua valendo — cancele na aba Agenda se precisar.</p>
     </section>
