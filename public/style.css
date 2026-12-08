@@ -294,5 +294,18 @@ a#btn-whats-oi button,a#btn-whats-pix button{width:100%}
 footer{margin-top:30px;text-align:center;color:var(--muted);font-size:.95rem;padding:20px}
 footer .f-title{font-family:Georgia,"Times New Roman",serif;font-size:1.2rem;color:var(--olive-dark);font-weight:600}
 footer p{margin:4px 0}
+/* ---------- aba Agenda: calendário com contagem de agendamentos ---------- */
+.dia.ag-tem{border-color:var(--gold-bright);background:#f7ecc4}
+.dia.ag-dom{background:#eee;color:#999}
+.ag-count{font-size:.72rem;font-weight:700;color:var(--gold);line-height:1}
+.dia.sel .ag-count{color:#fff}
+.ag-aniv{width:7px;height:7px;border-radius:50%;background:var(--rosa);line-height:1}
+.ag-dia-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px 14px;margin:8px 0}
+.ag-dia-head{display:flex;justify-content:space-between;gap:12px;font-family:Georgia,"Times New Roman",serif;font-size:1.05rem;color:var(--olive-dark)}
+.ag-dia-hora{font-weight:700;color:var(--gold)}
+.ag-dia-info{font-size:.92rem;color:var(--muted);margin-top:2px}
+/* ---------- aba Clientes: mensagens e opções escondidas atrás de um botão ---------- */
+.cliente-opcoes{margin-top:10px}
+
 @media(max-width:620px){.servicos,.services{grid-template-columns:1fr}.dia,.cal-day{font-size:13px}}
 @media (prefers-reduced-motion: reduce){html{scroll-behavior:auto}}

@@ -32,7 +32,7 @@
 
   <div id="app" class="hidden">
     <div class="tabs">
-      <button data-tab="agenda" class="active">Agenda</button><button data-tab="bloqueados">Dias bloqueados</button><button data-tab="clientes">Clientes</button>
+      <button data-tab="agenda" class="active">Agenda</button><button data-tab="agendamentos">Agendamentos</button><button data-tab="bloqueados">Dias bloqueados</button><button data-tab="clientes">Clientes</button>
       <button data-tab="relatorio">Relatório</button><button data-tab="financas">Finanças</button>
       <button data-tab="estoque">Estoque</button><button data-tab="procedimentos">Procedimentos</button>
       <button data-tab="config">Configurações</button>
@@ -41,6 +41,16 @@
 
     <section class="step" id="tab-agenda">
       <div class="step-head"><span class="step-num" aria-hidden="true">✦</span><h2>Agenda</h2></div>
+      <p class="step-sub">O mês num relance: toque num dia para ver os agendamentos dele. A lista completa fica na aba Agendamentos.</p>
+      <div class="cal-head"><button class="cal-nav" id="ag-cal-ant" type="button" aria-label="Mês anterior">‹</button><div class="cal-title" id="ag-cal-mes"></div><button class="cal-nav" id="ag-cal-prox" type="button" aria-label="Próximo mês">›</button></div>
+      <div class="cal-grid" id="ag-cal"></div>
+      <p class="cal-legend"><span><span class="dot" style="background:var(--gold-bright)"></span> Tem agendamento</span><span><span class="dot" style="background:#d63384"></span> Aniversário</span><span><span class="dot" style="background:#c62828"></span> Dia bloqueado (✕)</span></p>
+      <h3 id="ag-dia-titulo"></h3>
+      <div id="ag-dia-lista"></div>
+    </section>
+
+    <section class="step hidden" id="tab-agendamentos">
+      <div class="step-head"><span class="step-num" aria-hidden="true">✦</span><h2>Agendamentos</h2></div>
       <button id="novo-toggle" type="button">+ Novo agendamento</button>
       <p id="novo-sucesso" class="okmsg hidden"></p>
       <div id="form-novo-agendamento" class="hidden">
@@ -60,7 +70,7 @@
       <div class="mes-nav"><button class="cal-nav" id="mes-ant" type="button" aria-label="Mês anterior">‹</button><div class="cal-title" id="mes-agenda-nome"></div><button class="cal-nav" id="mes-prox" type="button" aria-label="Próximo mês">›</button></div>
       <input id="mes-agenda" type="month">
       <p class="step-sub" id="agenda-resumo"></p>
-      <h3>Agendamentos</h3>
+      <h3>Lista de agendamentos</h3>
       <div id="lista-agenda"></div>
     </section>
 
@@ -83,12 +93,12 @@
       <button id="desbloquear-periodo" class="btn-verde">Desbloquear este período</button>
       <span id="bloq-periodo-msg"></span>
       <h3>Dias bloqueados</h3><div id="lista-bloqueados"></div>
-      <p class="step-sub">Bloquear um dia só impede novas reservas. Se já houver agendamento nesse dia, ele continua valendo — cancele na aba Agenda se precisar.</p>
+      <p class="step-sub">Bloquear um dia só impede novas reservas. Se já houver agendamento nesse dia, ele continua valendo — cancele na aba Agendamentos se precisar.</p>
     </section>
 
     <section class="step hidden" id="tab-clientes">
       <div class="step-head"><span class="step-num" aria-hidden="true">✦</span><h2>Clientes</h2></div>
-      <p class="step-sub">Aqui ficam as suas clientes — cada uma uma só vez, com os dados dela. Os agendamentos ficam na aba Agenda.</p>
+      <p class="step-sub">Aqui ficam as suas clientes — cada uma uma só vez, com os dados dela. Os agendamentos ficam na aba Agendamentos.</p>
       <div id="lista-clientes"></div>
     </section>
 

@@ -98,7 +98,7 @@ async function init() {
     TOKEN = r.token; sessionStorage.setItem(TOKEN_KEY, TOKEN); enterApp();
   };
 }
-function enterApp() { $('login-card').classList.add('hidden'); $('app').classList.remove('hidden'); loadAgenda(); loadBloqueados(); loadClientes(); loadRelatorio('mes'); loadFinancas(); loadEstoque(); loadServicos(); loadConfig(); setupNovoAgendamento(); setupNotificacoes(); wire(); }
+function enterApp() { $('login-card').classList.add('hidden'); $('app').classList.remove('hidden'); loadAgenda(); loadAgendaCal(); loadBloqueados(); loadClientes(); loadRelatorio('mes'); loadFinancas(); loadEstoque(); loadServicos(); loadConfig(); setupNovoAgendamento(); setupNotificacoes(); wire(); }
 // Notificações push no celular da Mirian: quando uma cliente agenda,
 // o celular dela toca e mostra o pop-up, mesmo com o site fechado.
 // No iPhone, o push só funciona no site instalado na tela inicial pelo
@@ -239,7 +239,7 @@ async function setupNovoAgendamento() {
     $('novo-nome').value = ''; $('novo-whats').value = ''; $('novo-nasc').value = ''; $('novo-pago').checked = false;
     // Mostra o mês do agendamento criado, para ela ver a reserva na lista.
     $('mes-agenda').value = mes;
-    loadAgenda(); loadClientes();
+    loadAgenda(); loadAgendaCal(); loadClientes();
   };
 }
 function wire() {
@@ -248,6 +248,12 @@ function wire() {
     b.classList.add('active');
     document.querySelectorAll('[id^="tab-"]').forEach((s) => s.classList.add('hidden'));
     $('tab-' + b.dataset.tab).classList.remove('hidden');
+    // Cada aba recarrega os dados dela ao abrir, para ela ver sempre
+    // a versão atual, sem precisar recarregar a página.
+    if (b.dataset.tab === 'agenda') loadAgendaCal();
+    if (b.dataset.tab === 'agendamentos') loadAgenda();
+    if (b.dataset.tab === 'clientes') loadClientes();
+    if (b.dataset.tab === 'bloqueados') loadBloqueados();
   });
   document.querySelectorAll('[data-per]').forEach((b) => b.onclick = () => {
     document.querySelectorAll('[data-per]').forEach((x) => x.classList.remove('active'));
@@ -259,6 +265,8 @@ function wire() {
   $('mes-agenda').onchange = loadAgenda;
   $('mes-ant').onclick = () => mudarMesAgenda(-1);
   $('mes-prox').onclick = () => mudarMesAgenda(1);
+  $('ag-cal-ant').onclick = () => { agCalCursor.setMonth(agCalCursor.getMonth() - 1); loadAgendaCal(); };
+  $('ag-cal-prox').onclick = () => { agCalCursor.setMonth(agCalCursor.getMonth() + 1); loadAgendaCal(); };
   $('mes-fin').onchange = loadFinancas;
   $('bloq-ant').onclick = () => { bloqCursor.setMonth(bloqCursor.getMonth() - 1); renderBloqCal(); };
   $('bloq-prox').onclick = () => { bloqCursor.setMonth(bloqCursor.getMonth() + 1); renderBloqCal(); };
@@ -425,18 +433,8 @@ async function loadAgenda() {
     head.appendChild(nome);
     const selos = document.createElement('span');
     selos.className = 'agenda-card-badges';
-    // Aniversário: o dia do agendamento é o aniversário dela quando o
-    // dia e o mês da data de nascimento batem com o dia do agendamento.
-    if (b.nascimento && b.data) {
-      const [na, nm, nd] = b.nascimento.split('-');
-      const [, dm, dd] = b.data.split('-');
-      if (nm === dm && nd === dd) {
-        const aniv = document.createElement('span');
-        aniv.className = 'badge rosa';
-        aniv.textContent = '🎂 Aniversário';
-        selos.appendChild(aniv);
-      }
-    }
+    // Sem selo de aniversário aqui: aniversário só aparece no dia do
+    // aniversário de verdade, na aba Clientes.
     const seloPago = document.createElement('span');
     seloPago.className = 'badge ' + (b.pago ? 'verde' : 'verm');
     seloPago.textContent = b.pago ? 'Pago' : 'Não pago';
@@ -483,15 +481,82 @@ async function loadAgenda() {
     const acoes = document.createElement('div');
     acoes.className = 'agenda-card-actions';
     const pago = document.createElement('button'); pago.className = 'sec'; pago.textContent = b.pago ? 'Marcar como não pago' : 'Marcar como pago';
-    pago.onclick = async () => { await admin('mark-paid', { bookingId: b.id, pago: !b.pago }); loadAgenda(); };
+    pago.onclick = async () => { await admin('mark-paid', { bookingId: b.id, pago: !b.pago }); loadAgenda(); loadAgendaCal(); };
     const cal = document.createElement('button'); cal.className = 'sec'; cal.textContent = 'Criar evento na agenda';
-    cal.onclick = async () => { const x = await admin('retry-calendar', { bookingId: b.id }); alert(x.ok ? 'Evento criado.' : 'Não foi possível criar o evento. Confira a configuração do Google Agenda.'); loadAgenda(); };
+    cal.onclick = async () => { const x = await admin('retry-calendar', { bookingId: b.id }); alert(x.ok ? 'Evento criado.' : 'Não foi possível criar o evento. Confira a configuração do Google Agenda.'); loadAgenda(); loadAgendaCal(); };
     const canc = document.createElement('button'); canc.className = 'sec'; canc.textContent = 'Cancelar';
-    canc.onclick = async () => { if (confirm('Cancelar esta reserva e liberar o horário?')) { await admin('cancel-booking', { bookingId: b.id }); loadAgenda(); } };
+    canc.onclick = async () => { if (confirm('Cancelar esta reserva e liberar o horário?')) { await admin('cancel-booking', { bookingId: b.id }); loadAgenda(); loadAgendaCal(); } };
     const apagar = document.createElement('button'); apagar.className = 'sec'; apagar.textContent = 'Apagar dados';
-    apagar.onclick = async () => { if (confirm('Apagar esta reserva de verdade? Os dados da cliente somem do sistema e o horário é liberado.')) { await admin('delete-booking', { bookingId: b.id }); loadAgenda(); } };
+    apagar.onclick = async () => { if (confirm('Apagar esta reserva de verdade? Os dados da cliente somem do sistema e o horário é liberado.')) { await admin('delete-booking', { bookingId: b.id }); loadAgenda(); loadAgendaCal(); } };
     acoes.append(pago, cal, canc, apagar);
     card.appendChild(acoes);
+    lista.appendChild(card);
+  });
+}
+// ---------- Aba "Agenda": o calendário do mês ----------
+// O mês num relance: cada dia mostra quantos agendamentos tem; dia
+// bloqueado fica vermelho com ✕, domingo cinza, e um pontinho rosa marca
+// o dia do aniversário de alguma cliente. Tocar num dia mostra abaixo os
+// agendamentos daquele dia, em cartões compactos. A lista completa fica
+// na aba Agendamentos.
+let agCalCursor = new Date();
+let agCalDia = bloqHoje();
+let agCalBookings = [];
+let CLIENTES_CACHE = [];
+async function loadAgendaCal() {
+  const month = agCalCursor.getFullYear() + '-' + String(agCalCursor.getMonth() + 1).padStart(2, '0');
+  const r = await admin('bookings', { month });
+  agCalBookings = r.ok ? r.bookings : [];
+  renderAgendaCal();
+}
+function renderAgendaCal() {
+  const cal = $('ag-cal'); if (!cal) return;
+  $('ag-cal-mes').textContent = MESES_PT[agCalCursor.getMonth()] + ' de ' + agCalCursor.getFullYear();
+  cal.innerHTML = '';
+  ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].forEach((d) => { const s = document.createElement('div'); s.className = 'dow'; s.textContent = d; cal.appendChild(s); });
+  const first = new Date(agCalCursor.getFullYear(), agCalCursor.getMonth(), 1).getDay();
+  for (let i = 0; i < first; i++) { const blank = document.createElement('div'); blank.className = 'cal-blank'; cal.appendChild(blank); }
+  const daysInMonth = new Date(agCalCursor.getFullYear(), agCalCursor.getMonth() + 1, 0).getDate();
+  const porDia = {};
+  agCalBookings.forEach((b) => { (porDia[b.data] = porDia[b.data] || []).push(b); });
+  const anivPorDia = {};
+  CLIENTES_CACHE.forEach((c) => { if (!c.nascimento) return; const parts = c.nascimento.split('-'); anivPorDia[parts[1] + '-' + parts[2]] = true; });
+  for (let d = 1; d <= daysInMonth; d++) {
+    const iso = bloqIso(agCalCursor.getFullYear(), agCalCursor.getMonth(), d);
+    const n = (porDia[iso] || []).length;
+    const bloqueado = bloqLista.includes(iso);
+    const domingo = new Date(agCalCursor.getFullYear(), agCalCursor.getMonth(), d).getDay() === 0;
+    const aniv = !!anivPorDia[String(agCalCursor.getMonth() + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0')];
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'dia' + (agCalDia === iso ? ' sel' : '') + (bloqueado ? ' bloqueado' : '') + (domingo ? ' ag-dom' : '') + (n ? ' ag-tem' : '');
+    btn.textContent = d;
+    if (n) { const ct = document.createElement('span'); ct.className = 'ag-count'; ct.textContent = n; btn.appendChild(ct); }
+    if (aniv) { const dot = document.createElement('span'); dot.className = 'ag-aniv'; dot.title = 'Aniversário de cliente'; btn.appendChild(dot); }
+    btn.title = bloqueado ? 'Dia bloqueado' : domingo ? 'Domingo — studio fechado' : n ? n + (n === 1 ? ' agendamento' : ' agendamentos') : 'Sem agendamentos';
+    btn.onclick = () => { agCalDia = iso; renderAgendaCal(); };
+    cal.appendChild(btn);
+  }
+  // Agendamentos do dia selecionado, em cartões compactos.
+  const titulo = $('ag-dia-titulo');
+  const lista = $('ag-dia-lista');
+  const doDia = (porDia[agCalDia] || []).slice().sort((a, b) => a.hora.localeCompare(b.hora));
+  titulo.textContent = fmtDataBR(agCalDia) + (doDia.length ? ' — ' + doDia.length + (doDia.length === 1 ? ' agendamento' : ' agendamentos') : ' — sem agendamentos');
+  lista.innerHTML = '';
+  if (!doDia.length) { lista.innerHTML = '<p class="step-sub">Nenhum agendamento neste dia.</p>'; return; }
+  doDia.forEach((b) => {
+    const card = document.createElement('div');
+    card.className = 'ag-dia-card';
+    const head = document.createElement('div');
+    head.className = 'ag-dia-head';
+    const nm = document.createElement('b'); nm.textContent = b.nome;
+    const hora = document.createElement('span'); hora.className = 'ag-dia-hora'; hora.textContent = b.hora;
+    head.appendChild(nm); head.appendChild(hora);
+    card.appendChild(head);
+    const info = document.createElement('div');
+    info.className = 'ag-dia-info';
+    info.textContent = b.servico + ' — ' + (PAG_LABEL[b.pagamento] || 'Pagamento a combinar') + ' — ' + (b.pago ? 'Pago' : 'Não pago');
+    card.appendChild(info);
     lista.appendChild(card);
   });
 }
@@ -499,6 +564,7 @@ async function loadBloqueados() {
   const r = await admin('blocked-dates', {}); if (!r.ok) return;
   bloqLista = r.blocked || [];
   renderBloqCal();
+  if ($('ag-cal')) renderAgendaCal();
   $('lista-bloqueados').innerHTML = '';
   if (!bloqLista.length) { $('lista-bloqueados').innerHTML = '<p>Nenhum dia bloqueado.</p>'; return; }
   bloqLista.forEach((iso) => {
@@ -511,11 +577,12 @@ async function loadBloqueados() {
 }
 async function loadClientes() {
   const r = await admin('clients', {}); if (!r.ok) return;
+  CLIENTES_CACHE = r.clients;
   $('lista-clientes').innerHTML = r.clients.length ? '' : '<p>Nenhuma cliente ainda.</p>';
   // Uma cliente por cartão, só com os dados dela — nunca a lista de
-  // agendamentos (os agendamentos ficam na aba Agenda). As clientes de
-  // teste que aparecem aqui (ex.: "Teste Xodó Silva") vêm dos agendamentos
-  // de teste e são dados esperados, não um erro.
+  // agendamentos (os agendamentos ficam na aba Agendamentos). As clientes
+  // de teste que aparecem aqui (ex.: "Teste Xodó Silva") vêm dos
+  // agendamentos de teste e são dados esperados, não um erro.
   r.clients.forEach((c) => {
     const div = document.createElement('div');
     div.className = 'agenda-card';
@@ -546,24 +613,39 @@ async function loadClientes() {
     };
     addLinha('WhatsApp', fmtWhatsBR(c.whatsapp));
     if (c.nascimento) addLinha('Data de nascimento', fmtDataBR(c.nascimento));
-    addLinha('Último procedimento', c.ultimoServico ? c.ultimoServico + ' — há ' + c.diasDesdeUltima + ' dia(s)' : '—');
-    addLinha('Total de serviços', String(c.total));
-    addLinha('Manutenções', c.manutencoes + (c.manutencoesGratis ? ' (' + c.manutencoesGratis + ' grátis já ganha(s))' : '') + ' — faltam ' + c.manutencoesParaGratis + ' para ganhar 1 grátis');
+    // "Último" só conta o que já aconteceu; se ela só tem agendamento
+    // futuro, mostra o próximo — nunca "há -49 dia(s)".
+    const ultimoTxt = c.ultimoServico ? c.ultimoServico + ' — há ' + c.diasDesdeUltima + ' dia(s)'
+      : c.proximoServico ? 'Próximo: ' + c.proximoServico + ' em ' + c.proximoEmDias + ' dia(s)' : '—';
+    addLinha('Último procedimento', ultimoTxt);
+    addLinha('Fidelidade', c.manutencoes === 0 ? 'Ainda sem manutenções'
+      : c.manutencoes + ' de 8 manutenções — faltam ' + c.manutencoesParaGratis + ' para ganhar 1 grátis' + (c.manutencoesGratis ? ' (' + c.manutencoesGratis + ' grátis já ganha(s))' : ''));
     div.appendChild(linhas);
+    // Mensagens e opções ficam escondidas atrás de um botão só, para o
+    // cartão não ficar cheio de botões. Começa fechado.
+    const toggle = document.createElement('button');
+    toggle.className = 'sec'; toggle.type = 'button';
+    toggle.textContent = 'Mensagens e opções ▸';
     const acoes = document.createElement('div');
-    acoes.className = 'agenda-card-actions';
+    acoes.className = 'agenda-card-actions cliente-opcoes hidden';
     const mk = (txt, msg) => { const a = document.createElement('a'); a.href = waLink(c.whatsapp, msg); a.target = '_blank'; a.innerHTML = `<button class="sec">${txt}</button>`; return a; };
+    const msgManut = c.diasDesdeUltima !== null
+      ? `Olá, ${c.nome.split(' ')[0]}! Já faz ${c.diasDesdeUltima} dias do seu último procedimento. Que tal agendar sua manutenção? Mirian Ramos Nail Design`
+      : `Olá, ${c.nome.split(' ')[0]}! Que tal agendar sua manutenção? Mirian Ramos Nail Design`;
     acoes.append(
       mk('Parabéns', `Parabéns pelo seu aniversário, ${c.nome.split(' ')[0]}! Que seu dia seja lindo! Beijos, Mirian Ramos Nail Design`),
-      mk('Manutenção', `Olá, ${c.nome.split(' ')[0]}! Já faz ${c.diasDesdeUltima} dias do seu último procedimento. Que tal agendar sua manutenção? Mirian Ramos Nail Design`),
+      mk('Manutenção', msgManut),
       mk('Boas-vindas', `Olá, ${c.nome.split(' ')[0]}! Seja bem-vinda ao studio da Mirian Ramos Nail Design!`)
     );
     const apagarCliente = document.createElement('button'); apagarCliente.className = 'sec'; apagarCliente.textContent = 'Apagar dados da cliente (LGPD)';
-    apagarCliente.onclick = async () => { if (confirm('Apagar TODOS os dados desta cliente (todas as reservas dela)? Isso não pode ser desfeito.')) { const r = await admin('delete-client', { nome: c.nome, nascimento: c.nascimento, whatsapp: c.whatsapp }); alert(r.ok ? `Apagadas ${r.apagados} reserva(s).` : 'Erro ao apagar.'); loadClientes(); loadAgenda(); } };
+    apagarCliente.onclick = async () => { if (confirm('Apagar TODOS os dados desta cliente (todas as reservas dela)? Isso não pode ser desfeito.')) { const r = await admin('delete-client', { nome: c.nome, nascimento: c.nascimento, whatsapp: c.whatsapp }); alert(r.ok ? `Apagadas ${r.apagados} reserva(s).` : 'Erro ao apagar.'); loadClientes(); loadAgenda(); loadAgendaCal(); } };
     acoes.appendChild(apagarCliente);
+    toggle.onclick = () => { const escondido = acoes.classList.toggle('hidden'); toggle.textContent = escondido ? 'Mensagens e opções ▸' : 'Mensagens e opções ▾'; };
+    div.appendChild(toggle);
     div.appendChild(acoes);
     $('lista-clientes').appendChild(div);
   });
+  if ($('ag-cal')) renderAgendaCal();
 }
 async function loadRelatorio(per) {
   const r = await admin('report', { period: per }); if (!r.ok) return;
