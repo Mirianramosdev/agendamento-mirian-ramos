@@ -140,6 +140,16 @@ input[type="checkbox"]{width:auto;min-height:0}
 .dia.esgotado{background:#eee;color:#999;text-decoration:line-through}
 .dia:disabled,.cal-day:disabled{cursor:not-allowed;opacity:1;background:#eee;color:#999}
 .dia:disabled.esgotado{background:#eee;color:#999;text-decoration:line-through}
+/* Dia bloqueado: fundo vermelho claro e um X vermelho grande por cima da
+   data — na área da Mirian e no calendário da cliente. */
+.dia.bloqueado{position:relative;background:#fbe9e7;color:#b3271e;border-color:#e57373;text-decoration:none}
+.dia.bloqueado::after{content:'✕';position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:1.55rem;font-weight:700;color:#c62828;pointer-events:none}
+.dia:disabled.bloqueado{background:#fbe9e7;color:#b3271e;cursor:not-allowed}
+.dia.bloqueado.sel{background:#b3271e;border-color:#b3271e;color:#fff}
+.dia.bloqueado.sel::after{color:#fff}
+/* Botões de bloquear (vermelho) e desbloquear (verde) */
+button.btn-verm{background:#b3271e}
+button.btn-verde{background:#1faa55}
 .cal-blank{background:transparent;min-height:44px}
 .cal-grid>div:empty{background:transparent}
 .cal-legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:12px;font-size:.88rem;color:var(--muted)}

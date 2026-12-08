@@ -86,7 +86,7 @@ async function renderCalendar() {
     const livres = (av.days && av.days[iso]) || [];
     const bloqueado = (av.blocked || []).includes(iso);
     const btn = document.createElement('button');
-    btn.className = 'dia' + (state.data === iso ? ' sel' : '') + (livres.length === 0 ? ' esgotado' : '');
+    btn.className = 'dia' + (state.data === iso ? ' sel' : '') + (bloqueado ? ' bloqueado' : '') + (livres.length === 0 ? ' esgotado' : '');
     btn.textContent = d;
     btn.disabled = livres.length === 0;
     btn.title = bloqueado ? 'Indisponível — a Mirian não atende neste dia' : livres.length === 0 ? 'Esgotado' : livres.length + ' horário(s) livre(s)';
