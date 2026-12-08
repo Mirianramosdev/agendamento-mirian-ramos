@@ -17,6 +17,69 @@ function limparEdicaoServico() {
   $('add-servico').textContent = 'Adicionar procedimento';
   $('cancelar-edicao').classList.add('hidden');
 }
+// Calendário de "Dias bloqueados": mês que está sendo exibido, dias
+// selecionados pela Mirian (um conjunto — ela pode marcar vários dias de
+// uma vez) e a lista de dias bloqueados devolvida pelo servidor.
+// A seleção fica guardada mesmo ao trocar de mês, para ela marcar dias
+// de meses diferentes antes de bloquear tudo junto.
+let bloqCursor = new Date();
+let bloqSelecionados = new Set();
+let bloqLista = [];
+const bloqIso = (y, m, d) => y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+const bloqHoje = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+// Desenha o calendário do mês: dia bloqueado fica vermelho com um ✕ por
+// cima da data; os dias tocados ficam selecionados (verde-oliva). Tocar
+// num dia que já está selecionado tira ele da seleção. Um dia bloqueado
+// selecionado mostra os dois: o ✕ vermelho e o destaque de selecionado.
+function renderBloqCal() {
+  const meses = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  $('bloq-mes').textContent = meses[bloqCursor.getMonth()] + ' de ' + bloqCursor.getFullYear();
+  const cal = $('bloq-cal'); cal.innerHTML = '';
+  ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].forEach((d) => { const s = document.createElement('div'); s.className = 'dow'; s.textContent = d; cal.appendChild(s); });
+  const first = new Date(bloqCursor.getFullYear(), bloqCursor.getMonth(), 1).getDay();
+  for (let i = 0; i < first; i++) { const blank = document.createElement('div'); blank.className = 'cal-blank'; cal.appendChild(blank); }
+  const daysInMonth = new Date(bloqCursor.getFullYear(), bloqCursor.getMonth() + 1, 0).getDate();
+  const hoje = bloqHoje();
+  for (let d = 1; d <= daysInMonth; d++) {
+    const iso = bloqIso(bloqCursor.getFullYear(), bloqCursor.getMonth(), d);
+    const bloqueado = bloqLista.includes(iso);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'dia' + (bloqSelecionados.has(iso) ? ' sel' : '') + (bloqueado ? ' bloqueado' : '');
+    btn.textContent = d;
+    btn.disabled = iso < hoje; // dia passado não pode ser bloqueado
+    btn.title = bloqueado ? 'Dia bloqueado — toque para selecionar e desbloquear' : 'Toque para selecionar este dia';
+    btn.onclick = () => {
+      if (bloqSelecionados.has(iso)) bloqSelecionados.delete(iso);
+      else bloqSelecionados.add(iso);
+      $('bloq-msg').textContent = ''; renderBloqCal(); atualizarBloqBotoes();
+    };
+    cal.appendChild(btn);
+  }
+  atualizarBloqBotoes();
+}
+// Mostra quantos dias estão selecionados e quais, e só os botões que
+// fazem sentido: vermelho "Bloquear" quando há dia livre selecionado,
+// verde "Desbloquear" quando há dia bloqueado selecionado. Se a seleção
+// é mista (alguns livres, alguns bloqueados), os dois aparecem e cada um
+// age só sobre os dias que lhe cabem. Sem dia selecionado, nenhum aparece.
+function atualizarBloqBotoes() {
+  const sel = $('bloq-selecionado');
+  const bloq = $('bloquear-dia'), desb = $('desbloquear-dia');
+  if (!bloqSelecionados.size) {
+    sel.textContent = 'Toque nos dias do calendário para selecionar.';
+    bloq.classList.add('hidden'); desb.classList.add('hidden');
+    return;
+  }
+  const datas = [...bloqSelecionados].sort().map((iso) => iso.split('-').reverse().join('/'));
+  const nLivres = [...bloqSelecionados].filter((iso) => !bloqLista.includes(iso)).length;
+  const nBloq = bloqSelecionados.size - nLivres;
+  const n = bloqSelecionados.size;
+  sel.textContent = (n === 1 ? '1 dia selecionado: ' : n + ' dias selecionados: ') + datas.join(', ')
+    + (nBloq ? ' — ' + nBloq + (nBloq === 1 ? ' já está bloqueado (✕).' : ' já estão bloqueados (✕).') : '.');
+  bloq.classList.toggle('hidden', nLivres === 0);
+  desb.classList.toggle('hidden', nBloq === 0);
+}
 
 async function admin(action, body) {
   const r = await fetch('/api/admin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, token: TOKEN, ...(body || {}) }) });
@@ -181,13 +244,31 @@ function wire() {
   });
   $('sair').onclick = async () => { await admin('logout', {}); sessionStorage.removeItem(TOKEN_KEY); location.reload(); };
   $('mes-agenda').onchange = loadAgenda;
+  $('mes-ant').onclick = () => mudarMesAgenda(-1);
+  $('mes-prox').onclick = () => mudarMesAgenda(1);
   $('mes-fin').onchange = loadFinancas;
+  $('bloq-ant').onclick = () => { bloqCursor.setMonth(bloqCursor.getMonth() - 1); renderBloqCal(); };
+  $('bloq-prox').onclick = () => { bloqCursor.setMonth(bloqCursor.getMonth() + 1); renderBloqCal(); };
+  // Bloquear / desbloquear os dias selecionados: uma chamada à API por
+  // dia, em sequência; depois atualiza o calendário e a lista de uma vez
+  // e limpa a seleção, com mensagem de confirmação.
   $('bloquear-dia').onclick = async () => {
-    const data = $('bloq-data').value;
-    if (!data) return ($('bloq-msg').textContent = 'Escolha um dia para bloquear.');
-    const r = await admin('block-date', { data });
-    $('bloq-msg').textContent = r.ok ? 'Dia bloqueado: nenhuma cliente consegue agendar nele.' : (r.error || 'Erro ao bloquear.');
-    if (r.ok) { $('bloq-data').value = ''; loadBloqueados(); }
+    const dias = [...bloqSelecionados].filter((iso) => !bloqLista.includes(iso));
+    if (!dias.length) return ($('bloq-msg').textContent = 'Toque nos dias do calendário para selecionar.');
+    let ok = 0, erro = '';
+    for (const data of dias) { const r = await admin('block-date', { data }); if (r.ok) ok++; else erro = r.error || 'Erro ao bloquear.'; }
+    bloqSelecionados.clear();
+    $('bloq-msg').textContent = ok ? ok + (ok === 1 ? ' dia bloqueado: nenhuma cliente consegue agendar nele.' : ' dias bloqueados: nenhuma cliente consegue agendar neles.') : erro;
+    loadBloqueados();
+  };
+  $('desbloquear-dia').onclick = async () => {
+    const dias = [...bloqSelecionados].filter((iso) => bloqLista.includes(iso));
+    if (!dias.length) return ($('bloq-msg').textContent = 'Toque nos dias do calendário para selecionar.');
+    let ok = 0, erro = '';
+    for (const data of dias) { const r = await admin('unblock-date', { data }); if (r.ok) ok++; else erro = r.error || 'Erro ao desbloquear.'; }
+    bloqSelecionados.clear();
+    $('bloq-msg').textContent = ok ? ok + (ok === 1 ? ' dia liberado: as clientes já podem agendar nele.' : ' dias liberados: as clientes já podem agendar neles.') : erro;
+    loadBloqueados();
   };
   $('add-despesa').onclick = async () => {
     const r = await admin('add-expense', { descricao: $('desp-desc').value, categoria: $('desp-cat').value, valor: $('desp-valor').value, data: $('desp-data').value });
@@ -242,14 +323,107 @@ function wire() {
 }
 const monthNow = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
 
+const MESES_PT = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const fmtDataBR = (iso) => String(iso || '').split('-').reverse().join('/');
+const fmtWhatsBR = (w) => {
+  const x = String(w || '').replace(/\D/g, '').replace(/^55/, '');
+  if (x.length === 11) return '(' + x.slice(0, 2) + ') ' + x.slice(2, 7) + '-' + x.slice(7);
+  if (x.length === 10) return '(' + x.slice(0, 2) + ') ' + x.slice(2, 6) + '-' + x.slice(6);
+  return String(w || '');
+};
+const PAG_LABEL = { pix_sinal: 'Sinal 50%', pix_integral: 'Pix integral', pagar_no_dia: 'Pagar no dia' };
+// Muda o mês da agenda (‹ ›) e recarrega a lista daquele mês.
+function mudarMesAgenda(delta) {
+  const v = $('mes-agenda').value || monthNow();
+  const [y, m] = v.split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  $('mes-agenda').value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  loadAgenda();
+}
+
 async function loadAgenda() {
   const month = $('mes-agenda').value || monthNow(); $('mes-agenda').value = month;
+  // Nome do mês, ex.: "dezembro de 2026".
+  const [ano, mes] = month.split('-').map(Number);
+  $('mes-agenda-nome').textContent = MESES_PT[mes - 1] + ' de ' + ano;
   const r = await admin('bookings', { month });
   if (!r.ok) return;
-  $('lista-agenda').innerHTML = r.bookings.length ? '' : '<p>Nenhum agendamento neste mês.</p>';
+  const lista = $('lista-agenda');
+  lista.innerHTML = '';
+  const n = r.bookings.length;
+  $('agenda-resumo').textContent = n === 0 ? '' : n + (n === 1 ? ' agendamento em ' : ' agendamentos em ') + MESES_PT[mes - 1] + ' de ' + ano + '.';
+  if (!n) { lista.innerHTML = '<p>Nenhum agendamento neste mês.</p>'; return; }
+  // Cada agendamento no seu próprio cartão, organizado, com todos os
+  // dados da cliente — em vez de uma linha solta de texto.
   r.bookings.forEach((b) => {
-    const div = document.createElement('div');
-    div.innerHTML = `<b>${b.data.split('-').reverse().join('/')} ${b.hora}</b> — ${b.servico} — ${b.nome} (${b.whatsapp}) — ${BRL(b.preco)} — ${b.pagamento === 'pix_sinal' ? 'Sinal 50%' : b.pagamento === 'pix_integral' ? 'Pix integral' : 'Pagar no dia'} — ${b.pago ? 'Pago' : 'Não pago'} ${b.eventId ? '' : ' <span class="badge verm">Sem evento na agenda</span>'}`;
+    const card = document.createElement('div');
+    card.className = 'agenda-card';
+    // Cabeçalho: nome da cliente + selos.
+    const head = document.createElement('div');
+    head.className = 'agenda-card-head';
+    const nome = document.createElement('span');
+    nome.className = 'agenda-card-name';
+    nome.textContent = b.nome;
+    head.appendChild(nome);
+    const selos = document.createElement('span');
+    selos.className = 'agenda-card-badges';
+    // Aniversário: o dia do agendamento é o aniversário dela quando o
+    // dia e o mês da data de nascimento batem com o dia do agendamento.
+    if (b.nascimento && b.data) {
+      const [na, nm, nd] = b.nascimento.split('-');
+      const [, dm, dd] = b.data.split('-');
+      if (nm === dm && nd === dd) {
+        const aniv = document.createElement('span');
+        aniv.className = 'badge rosa';
+        aniv.textContent = '🎂 Aniversário';
+        selos.appendChild(aniv);
+      }
+    }
+    const seloPago = document.createElement('span');
+    seloPago.className = 'badge ' + (b.pago ? 'verde' : 'verm');
+    seloPago.textContent = b.pago ? 'Pago' : 'Não pago';
+    selos.appendChild(seloPago);
+    if (!b.eventId) {
+      const semEv = document.createElement('span');
+      semEv.className = 'badge verm';
+      semEv.textContent = 'Sem evento na agenda';
+      selos.appendChild(semEv);
+    }
+    head.appendChild(selos);
+    card.appendChild(head);
+    // Linhas com rótulo: procedimento, dia, horário, pagamento, valor,
+    // WhatsApp e data de nascimento.
+    const linhas = document.createElement('div');
+    linhas.className = 'agenda-card-rows';
+    const addLinha = (rotulo, valor) => {
+      const row = document.createElement('div');
+      row.className = 'agenda-row';
+      const rot = document.createElement('span');
+      rot.className = 'agenda-row-label';
+      rot.textContent = rotulo;
+      const val = document.createElement('span');
+      val.className = 'agenda-row-value';
+      val.textContent = valor;
+      row.appendChild(rot); row.appendChild(val);
+      linhas.appendChild(row);
+    };
+    addLinha('Procedimento', b.servico);
+    addLinha('Dia', fmtDataBR(b.data));
+    addLinha('Horário', b.hora);
+    const pagTxt = PAG_LABEL[b.pagamento] || 'Pagamento a combinar';
+    addLinha('Pagamento', b.pagamento === 'pagar_no_dia' ? pagTxt + ' — ' + BRL(b.preco) : pagTxt + ' — ' + BRL(b.valorAgora) + ' agora (total ' + BRL(b.preco) + ')');
+    addLinha('WhatsApp', fmtWhatsBR(b.whatsapp));
+    if (b.nascimento) addLinha('Data de nascimento', fmtDataBR(b.nascimento));
+    card.appendChild(linhas);
+    // Botão verde de WhatsApp para falar com a cliente.
+    const wa = document.createElement('a');
+    wa.href = waLink(b.whatsapp, `Olá, ${String(b.nome).split(' ')[0]}! Aqui é a Mirian Ramos Nail Design. Seu agendamento de ${b.servico} está marcado para ${fmtDataBR(b.data)} às ${b.hora}.`);
+    wa.target = '_blank';
+    wa.innerHTML = '<button class="btn-verde">WhatsApp da cliente</button>';
+    card.appendChild(wa);
+    // Ações de sempre, agora dentro do cartão.
+    const acoes = document.createElement('div');
+    acoes.className = 'agenda-card-actions';
     const pago = document.createElement('button'); pago.className = 'sec'; pago.textContent = b.pago ? 'Marcar como não pago' : 'Marcar como pago';
     pago.onclick = async () => { await admin('mark-paid', { bookingId: b.id, pago: !b.pago }); loadAgenda(); };
     const cal = document.createElement('button'); cal.className = 'sec'; cal.textContent = 'Criar evento na agenda';
@@ -258,18 +432,22 @@ async function loadAgenda() {
     canc.onclick = async () => { if (confirm('Cancelar esta reserva e liberar o horário?')) { await admin('cancel-booking', { bookingId: b.id }); loadAgenda(); } };
     const apagar = document.createElement('button'); apagar.className = 'sec'; apagar.textContent = 'Apagar dados';
     apagar.onclick = async () => { if (confirm('Apagar esta reserva de verdade? Os dados da cliente somem do sistema e o horário é liberado.')) { await admin('delete-booking', { bookingId: b.id }); loadAgenda(); } };
-    div.append(pago, cal, canc, apagar); $('lista-agenda').appendChild(div);
+    acoes.append(pago, cal, canc, apagar);
+    card.appendChild(acoes);
+    lista.appendChild(card);
   });
 }
 async function loadBloqueados() {
   const r = await admin('blocked-dates', {}); if (!r.ok) return;
+  bloqLista = r.blocked || [];
+  renderBloqCal();
   $('lista-bloqueados').innerHTML = '';
-  if (!r.blocked.length) { $('lista-bloqueados').innerHTML = '<p>Nenhum dia bloqueado.</p>'; return; }
-  r.blocked.forEach((iso) => {
+  if (!bloqLista.length) { $('lista-bloqueados').innerHTML = '<p>Nenhum dia bloqueado.</p>'; return; }
+  bloqLista.forEach((iso) => {
     const div = document.createElement('div');
     div.textContent = iso.split('-').reverse().join('/') + ' ';
     const b = document.createElement('button'); b.className = 'sec'; b.textContent = 'Desbloquear';
-    b.onclick = async () => { await admin('unblock-date', { data: iso }); loadBloqueados(); };
+    b.onclick = async () => { await admin('unblock-date', { data: iso }); bloqSelecionados.delete(iso); loadBloqueados(); };
     div.appendChild(b); $('lista-bloqueados').appendChild(div);
   });
 }
