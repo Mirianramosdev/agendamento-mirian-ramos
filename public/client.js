@@ -215,7 +215,7 @@ async function confirmar() {
     $('btn-whats-pix').href = 'https://wa.me/' + r.whatsapp + '?text=' + msgPix;
     $('modal-pix').classList.remove('hidden');
   }
-  if (!r.calendarOk) $('fim-texto').innerHTML += '<br><span style="color:var(--muted)">(A Mirian vai confirmar o evento na agenda dela.)</span>';
+  // (Sem texto de confirmação manual: o evento é criado automaticamente.)
   window.scrollTo({ top: $('fim').offsetTop - 20, behavior: 'smooth' });
 }
 
