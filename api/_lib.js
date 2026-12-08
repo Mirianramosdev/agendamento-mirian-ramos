@@ -36,7 +36,7 @@ const uid = () => 'id-' + Date.now().toString(36) + '-' + crypto.randomBytes(4).
 const money = (n) => Math.round(Number(n || 0) * 100) / 100;
 const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const monthKey = (iso) => String(iso).slice(0, 7);
-const normName = (s) => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
+const normName = (s) => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
 const normPhone = (s) => String(s || '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
 const parseDate = (iso) => { const p = String(iso).split('-'); return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])); };
 function send(res, status, obj) { res.status(status).json(obj); }
@@ -136,8 +136,18 @@ async function createCalendarEvent(cfg, booking) {
   const cal = calendarClient();
   if (!cal) return '';
   const p = String(booking.hora).split(':');
-  const start = parseDate(booking.data); start.setHours(Number(p[0]), Number(p[1]), 0, 0);
-  const end = new Date(start.getTime() + SLOT_HOURS * 60 * 60 * 1000);
+  // Horário de parede (America/Cuiaba) como texto, sem 'Z': o Google interpreta
+  // o dateTime no timeZone informado. NÃO usar toISOString() aqui — ele converte
+  // para UTC e o evento saía 4h mais cedo (18:30 virava 14:30 em Cuiabá).
+  // Montado só com texto/números, sem depender do fuso do servidor da Vercel.
+  const sh = Number(p[0]), sm = Number(p[1] || 0);
+  const endTotal = sh * 60 + sm + SLOT_HOURS * 60; // minutos desde 00:00
+  const endDayOffset = Math.floor(endTotal / 1440);
+  const eh = Math.floor((endTotal % 1440) / 60), em = endTotal % 60;
+  const endDate = parseDate(booking.data); endDate.setDate(endDate.getDate() + endDayOffset);
+  const fmt = (d, h, m) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00`;
+  const startStr = fmt(parseDate(booking.data), sh, sm);
+  const endStr = fmt(endDate, eh, em);
   const pag = booking.pagamento === 'pix_sinal' ? `Sinal 50% Pix (R$ ${booking.valorAgora.toFixed(2).replace('.', ',')} + R$ ${(booking.preco - booking.valorAgora).toFixed(2).replace('.', ',')} no dia)`
     : booking.pagamento === 'pix_integral' ? `Pix integral (R$ ${booking.valorAgora.toFixed(2).replace('.', ',')})` : 'Pagar no dia';
   const ev = await cal.events.insert({
@@ -145,10 +155,59 @@ async function createCalendarEvent(cfg, booking) {
     requestBody: {
       summary: `${booking.servico} — ${booking.nome}`,
       description: `Cliente: ${booking.nome}\nWhatsApp: ${booking.whatsapp}\nProcedimento: ${booking.servico}\nValor: R$ ${booking.preco.toFixed(2).replace('.', ',')}\nPagamento: ${pag}\nReserva: ${booking.id}`,
-      location: cfg.address, start: { dateTime: start.toISOString(), timeZone: 'America/Cuiaba' }, end: { dateTime: end.toISOString(), timeZone: 'America/Cuiaba' },
+      location: cfg.address, start: { dateTime: startStr, timeZone: 'America/Cuiaba' }, end: { dateTime: endStr, timeZone: 'America/Cuiaba' },
     },
   });
   return ev.data.id || '';
 }
 
-module.exports = { kv, DEFAULT_CONFIG, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent };
+// ---- Notificações push (Web Push / VAPID) — só para a Mirian ----
+// As chaves vivem nas variáveis de ambiente da Vercel (VAPID_PUBLIC_KEY,
+// VAPID_PRIVATE_KEY, VAPID_SUBJECT). A privada nunca entra no código.
+// A inscrição do celular dela fica no KV ('push:subs'). A notificação
+// leva só nome, procedimento, dia, horário e pagamento — nunca telefone
+// nem data de nascimento da cliente (LGPD).
+function vapidConfigured() { return !!(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY); }
+async function listPushSubs() {
+  const raw = (await kv.smembers('push:subs')) || [];
+  return raw.map((s) => { try { return JSON.parse(s); } catch (e) { return null; } }).filter((s) => s && s.endpoint);
+}
+async function savePushSub(sub) { await kv.sadd('push:subs', JSON.stringify(sub)); }
+async function removePushSub(sub) {
+  const list = await listPushSubs();
+  const all = (await kv.smembers('push:subs')) || [];
+  if (sub && sub.endpoint) {
+    const i = list.findIndex((s) => s.endpoint === sub.endpoint);
+    if (i !== -1) await kv.srem('push:subs', all[i]);
+    return;
+  }
+  for (const s of all) await kv.srem('push:subs', s); // sem inscrição: remove todas
+}
+async function sendPushToAll(payload) {
+  if (!vapidConfigured()) return { configured: false, sent: 0, removed: 0 };
+  const subs = await listPushSubs();
+  if (!subs.length) return { configured: true, sent: 0, removed: 0 };
+  const webpush = require('web-push');
+  webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:studiomrnails7@gmail.com', process.env.VAPID_PUBLIC_KEY, process.env.VAPID_PRIVATE_KEY);
+  let sent = 0, removed = 0;
+  for (const sub of subs) {
+    try { await webpush.sendNotification(sub, JSON.stringify(payload)); sent++; }
+    catch (e) {
+      // 404/410 = a inscrição expirou ou foi apagada no celular: remove
+      // para não tentar de novo a cada agendamento.
+      if (e && (e.statusCode === 404 || e.statusCode === 410)) { await removePushSub(sub); removed++; }
+    }
+  }
+  return { configured: true, sent, removed };
+}
+const PAGAMENTO_LABEL = { pix_sinal: 'Pix — sinal de 50%', pix_integral: 'Pix integral', pagar_no_dia: 'Pagar no dia' };
+async function notifyBooking(booking) {
+  const data = String(booking.data || '').split('-').reverse().join('/');
+  return sendPushToAll({
+    title: 'Novo agendamento — Mirian Ramos',
+    body: `${booking.nome} — ${booking.servico} — ${data} às ${booking.hora} — ${PAGAMENTO_LABEL[booking.pagamento] || 'Pagamento a combinar'}`,
+    data: { url: '/admin' },
+  });
+}
+
+module.exports = { kv, DEFAULT_CONFIG, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking };
