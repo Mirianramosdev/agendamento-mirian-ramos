@@ -37,6 +37,18 @@
     <section class="step" id="tab-agenda">
       <div class="step-head"><span class="step-num" aria-hidden="true">✦</span><h2>Agenda</h2></div>
       <label for="mes-agenda">Mês</label><input id="mes-agenda" type="month">
+      <h3>Adicionar agendamento</h3>
+      <p class="step-sub">Para a cliente que pediu no WhatsApp ou pessoalmente e não sabe usar o site: ela manda os dados pra você e você agenda aqui. O horário fica bloqueado para as outras clientes, como no agendamento feito no site.</p>
+      <label for="novo-svc">Procedimento</label><select id="novo-svc"></select>
+      <label for="novo-data">Data</label><input id="novo-data" type="date">
+      <label for="novo-hora">Horário</label><select id="novo-hora"><option value="">Escolha a data primeiro</option></select>
+      <label for="novo-nome">Nome completo</label><input id="novo-nome" placeholder="Ex.: Maria Silva Santos">
+      <label for="novo-whats">WhatsApp</label><input id="novo-whats" inputmode="tel" placeholder="(79) 99862-8286">
+      <label for="novo-nasc">Data de nascimento</label><input id="novo-nasc" type="date">
+      <label for="novo-pag">Pagamento</label><select id="novo-pag"><option value="pix_sinal">Pix — sinal de 50% (resto no dia)</option><option value="pix_integral">Pix integral (5% de desconto)</option><option value="pagar_no_dia">Pagar no dia do procedimento</option></select>
+      <label><input type="checkbox" id="novo-pago" style="width:auto"> Já foi pago</label><br>
+      <button id="novo-agendar">Agendar</button><span id="novo-msg"></span>
+      <h3>Agendamentos</h3>
       <div id="lista-agenda"></div>
     </section>
 

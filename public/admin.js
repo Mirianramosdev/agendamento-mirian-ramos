@@ -4,6 +4,9 @@
 const $ = (id) => document.getElementById(id);
 const BRL = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const TOKEN_KEY = 'mirian-admin-token';
+// Horários por dia da semana (0=dom ... 6=sáb), iguais aos do servidor:
+// seg a sex 18:30 e 20:00, sábado 14:00, 16:00, 18:00 e 20:00, domingo fechado.
+const SLOTS_ADMIN = { 1: ['18:30', '20:00'], 2: ['18:30', '20:00'], 3: ['18:30', '20:00'], 4: ['18:30', '20:00'], 5: ['18:30', '20:00'], 6: ['14:00', '16:00', '18:00', '20:00'] };
 let TOKEN = sessionStorage.getItem(TOKEN_KEY) || '';
 // Edição de procedimento: quando a Mirian toca em "Editar", guarda aqui o
 // serviço inteiro; null = o formulário está criando um procedimento novo.
@@ -32,7 +35,73 @@ async function init() {
     TOKEN = r.token; sessionStorage.setItem(TOKEN_KEY, TOKEN); enterApp();
   };
 }
-function enterApp() { $('login-card').classList.add('hidden'); $('app').classList.remove('hidden'); loadAgenda(); loadBloqueados(); loadClientes(); loadRelatorio('mes'); loadFinancas(); loadEstoque(); loadServicos(); loadConfig(); wire(); }
+function enterApp() { $('login-card').classList.add('hidden'); $('app').classList.remove('hidden'); loadAgenda(); loadBloqueados(); loadClientes(); loadRelatorio('mes'); loadFinancas(); loadEstoque(); loadServicos(); loadConfig(); setupNovoAgendamento(); wire(); }
+// Agendamento manual: a Mirian agenda pela cliente que pediu no WhatsApp
+// ou pessoalmente e não sabe usar o site. Preenche o formulário com os
+// dados que a cliente mandou e o horário fica bloqueado como no site.
+async function setupNovoAgendamento() {
+  const rs = await admin('services', {});
+  if (rs.ok) {
+    const sel = $('novo-svc');
+    sel.innerHTML = '';
+    const ph = document.createElement('option'); ph.value = ''; ph.textContent = 'Escolha o procedimento'; sel.appendChild(ph);
+    rs.services.filter((s) => s.ativo).forEach((s) => {
+      const o = document.createElement('option'); o.value = s.id; o.textContent = s.nome + ' — ' + BRL(s.preco); sel.appendChild(o);
+    });
+  }
+  // No modo festivo, pagar no dia não existe: tira a opção do select.
+  const rc = await admin('get-config', {});
+  if (rc.ok && rc.config.festiveMode) {
+    const opt = $('novo-pag').querySelector('option[value="pagar_no_dia"]');
+    if (opt) opt.remove();
+  }
+  // Horários conforme o dia da semana escolhido.
+  $('novo-data').onchange = () => {
+    const v = $('novo-data').value;
+    const sel = $('novo-hora');
+    sel.innerHTML = '';
+    if (!v) { const o = document.createElement('option'); o.value = ''; o.textContent = 'Escolha a data primeiro'; sel.appendChild(o); return; }
+    const [y, m, d] = v.split('-').map(Number);
+    const slots = SLOTS_ADMIN[new Date(y, m - 1, d).getDay()] || [];
+    if (!slots.length) { const o = document.createElement('option'); o.value = ''; o.textContent = 'Fechado neste dia (domingo)'; sel.appendChild(o); return; }
+    const ph = document.createElement('option'); ph.value = ''; ph.textContent = 'Escolha o horário'; sel.appendChild(ph);
+    slots.forEach((h) => { const o = document.createElement('option'); o.value = h; o.textContent = h; sel.appendChild(o); });
+  };
+  $('novo-agendar').onclick = async () => {
+    const msg = $('novo-msg');
+    const nome = $('novo-nome').value.trim();
+    const whats = $('novo-whats').value.replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
+    const faltando = [];
+    if (!$('novo-svc').value) faltando.push('procedimento');
+    if (!$('novo-data').value) faltando.push('data');
+    if (!$('novo-hora').value) faltando.push('horário');
+    if (nome.split(/\s+/).length < 2) faltando.push('nome completo');
+    if (whats.length < 10 || whats.length > 11) faltando.push('WhatsApp válido com DDD');
+    if (!$('novo-nasc').value) faltando.push('data de nascimento');
+    if (!$('novo-pag').value) faltando.push('pagamento');
+    if (faltando.length) {
+      const err = document.createElement('div'); err.className = 'erro';
+      err.textContent = 'Para agendar, ainda falta: ' + faltando.join(', ') + '.';
+      msg.innerHTML = ''; msg.appendChild(err); return;
+    }
+    const data = $('novo-data').value, hora = $('novo-hora').value, mes = data.slice(0, 7);
+    const r = await admin('admin-book', { servicoId: $('novo-svc').value, data, hora, nome, whatsapp: whats, nascimento: $('novo-nasc').value, pagamento: $('novo-pag').value, pago: $('novo-pago').checked });
+    if (!r.ok) {
+      const err = document.createElement('div'); err.className = 'erro';
+      err.textContent = r.error || 'Não foi possível agendar.';
+      msg.innerHTML = ''; msg.appendChild(err); return;
+    }
+    const ok = document.createElement('div'); ok.className = 'okmsg';
+    ok.textContent = 'Agendamento criado: ' + r.servico + ' — ' + data.split('-').reverse().join('/') + ' às ' + hora + ' — ' + nome + '.';
+    msg.innerHTML = ''; msg.appendChild(ok);
+    $('novo-data').value = ''; $('novo-hora').innerHTML = '';
+    const ph = document.createElement('option'); ph.value = ''; ph.textContent = 'Escolha a data primeiro'; $('novo-hora').appendChild(ph);
+    $('novo-nome').value = ''; $('novo-whats').value = ''; $('novo-nasc').value = ''; $('novo-pago').checked = false;
+    // Mostra o mês do agendamento criado, para ela ver a reserva na lista.
+    $('mes-agenda').value = mes;
+    loadAgenda(); loadClientes();
+  };
+}
 function wire() {
   document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => {
     document.querySelectorAll('[data-tab]').forEach((x) => x.classList.remove('active'));
