@@ -46,7 +46,12 @@ function readBody(req) { return req.body && typeof req.body === 'object' ? req.b
 async function getConfig() {
   const cfg = await kv.hgetall('config');
   if (!cfg || !Object.keys(cfg).length) { await kv.hset('config', DEFAULT_CONFIG); return { ...DEFAULT_CONFIG }; }
-  return { ...DEFAULT_CONFIG, ...cfg };
+  const merged = { ...DEFAULT_CONFIG, ...cfg };
+  // Migração única (2026-12-08): a data guardada ainda era o padrão antigo
+  // 25/01/2027, que a Mirian nunca confirmou — ela já atende em dezembro.
+  // Se a data guardada for exatamente essa, usa a nova data padrão.
+  if (String(cfg.startDate) === '2027-01-25') { merged.startDate = DEFAULT_CONFIG.startDate; await kv.hset('config', { startDate: merged.startDate }); }
+  return merged;
 }
 async function setConfig(key, value) { await kv.hset('config', { [key]: value }); }
 async function listServices() {
