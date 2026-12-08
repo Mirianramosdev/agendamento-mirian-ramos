@@ -5,6 +5,32 @@
 const $ = (id) => document.getElementById(id);
 const BRL = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const escHtml = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// WhatsApp formatado, ex.: (79) 99862-8286.
+const fmtWhatsBR = (w) => {
+  const x = String(w || '').replace(/\D/g, '').replace(/^55/, '');
+  if (x.length === 11) return '(' + x.slice(0, 2) + ') ' + x.slice(2, 7) + '-' + x.slice(7);
+  if (x.length === 10) return '(' + x.slice(0, 2) + ') ' + x.slice(2, 6) + '-' + x.slice(6);
+  return String(w || '');
+};
+// Texto legível do pagamento, com valores — nunca o código cru
+// (pix_sinal, pix_integral, pagar_no_dia) que aparecia na mensagem.
+const pagTexto = (pagamento, valorAgora, preco) => {
+  if (pagamento === 'pix_sinal') return 'Pix — sinal de 50% — ' + BRL(valorAgora) + ' agora (restante ' + BRL(Number(preco) - Number(valorAgora)) + ' no dia)';
+  if (pagamento === 'pix_integral') return 'Pix integral — ' + BRL(valorAgora) + ' (total ' + BRL(preco) + ')';
+  if (pagamento === 'pagar_no_dia') return 'Pagar no dia — ' + BRL(preco);
+  return 'Pagamento a combinar';
+};
+// Mensagem de confirmação organizada, um item por linha — é o que a
+// Mirian recebe no WhatsApp quando uma cliente agenda. As quebras de
+// linha (\n) são preservadas pelo WhatsApp.
+const msgConfirmacao = (saudacao, nome, servico, dataBR, hora, pagTxt, whats) =>
+  saudacao + ' Novo agendamento 💅\n'
+  + '👤 Cliente: ' + (nome || '—') + '\n'
+  + '💅 Procedimento: ' + (servico || '—') + '\n'
+  + '📅 Dia: ' + (dataBR || '—') + '\n'
+  + '⏰ Horário: ' + (hora || '—') + '\n'
+  + '💰 Pagamento: ' + pagTxt + '\n'
+  + '📱 WhatsApp da cliente: ' + fmtWhatsBR(whats);
 let CFG = null, PHOTOS = {};
 let AV = null; // última disponibilidade devolvida pelo servidor (inclui dias bloqueados)
 let state = { servico: null, data: '', hora: '', pagamento: '', pixChoice: '' };
@@ -138,10 +164,14 @@ function renderPayment() {
       : `<p>Sinal: <b>${BRL(p * 0.5)}</b> (50% do valor cheio, sem desconto). Restante no dia: <b>${BRL(p * 0.5)}</b>.</p>`;
     const quando = state.data ? state.data.split('-').reverse().join('/') + (state.hora ? ' às ' + state.hora : '') : '';
     const nomeCli = $('nome').value.trim();
-    const tipoPix = state.pagamento === 'pix_sinal' ? 'sinal de 50% de ' + state.servico.nome : 'valor integral de ' + state.servico.nome;
-    const msgPix = 'Olá, Mirian! ' + (nomeCli ? 'Sou ' + nomeCli + '. ' : '') + 'Vou pagar ' + BRL(valorAgora) + ' via Pix (' + tipoPix + ')' + (quando ? ' para o dia ' + quando : '') + '. Segue o comprovante:';
+    const pagTxtPix = pagTexto(state.pagamento, valorAgora, p);
+    // Comprovante do Pix: mesmo bloco organizado da confirmação, com a
+    // última linha avisando que o comprovante segue em anexo.
+    const msgPix = msgConfirmacao('Olá, Mirian!', nomeCli, state.servico.nome, state.data ? state.data.split('-').reverse().join('/') : '', state.hora, pagTxtPix, $('whats').value.trim()) + '\nSegue o comprovante do Pix:';
     const whatsPix = 'https://wa.me/' + CFG.whatsapp + '?text=' + encodeURIComponent(msgPix);
-    const msgSemChave = 'Olá, Mirian! ' + (nomeCli ? 'Sou ' + nomeCli + '. ' : '') + 'Quero agendar ' + state.servico.nome + (quando ? ' para o dia ' + quando : '') + ' e pagar via Pix. Qual é a sua chave Pix?';
+    const msgSemChave = 'Olá, Mirian!' + (nomeCli ? '\nSou ' + nomeCli + '.' : '')
+      + '\nQuero agendar ' + state.servico.nome + (quando ? ' para o dia ' + quando : '') + ' e pagar via Pix.'
+      + '\nQual é a sua chave Pix?';
     const whatsSemChave = 'https://wa.me/' + CFG.whatsapp + '?text=' + encodeURIComponent(msgSemChave);
     if (!CFG.pixKey) {
       detalhe.innerHTML = base
@@ -204,17 +234,19 @@ async function confirmar() {
   localStorage.removeItem(PROGRESS_KEY);
   $('fim').classList.remove('hidden');
   $('fim-texto').innerHTML = `<b>${r.servico}</b> — ${state.data.split('-').reverse().join('/')} às ${state.hora}<br>Valor: ${BRL(r.preco)} &bull; Pagamento: ${r.pagamento === 'pix_sinal' ? 'Sinal 50% Pix ' + BRL(r.valorAgora) : r.pagamento === 'pix_integral' ? 'Pix integral ' + BRL(r.valorAgora) : 'Pagar no dia'}`;
-  const msg = encodeURIComponent(`Olá, Mirian! Sou ${$('nome').value.trim()}. Agendei ${r.servico} para ${state.data.split('-').reverse().join('/')} às ${state.hora}. Pagamento: ${r.pagamento}.`);
+  const nomeCli = $('nome').value.trim();
+  const dataBR = state.data.split('-').reverse().join('/');
+  const pagTxt = pagTexto(r.pagamento, r.valorAgora, r.preco);
+  const msg = encodeURIComponent(msgConfirmacao('Olá, Mirian!', nomeCli, r.servico, dataBR, state.hora, pagTxt, $('whats').value.trim()));
   $('btn-whats').href = 'https://wa.me/' + r.whatsapp + '?text=' + msg;
   // Botão "Mandar Oi": mesmo WhatsApp, mensagem começando com Oi, com
   // nome, serviço, dia/hora e pagamento — para a cliente salvar o contato
   // da Mirian e confirmar a reserva.
-  const pagLabel = r.pagamento === 'pix_sinal' ? 'Pix — sinal de 50% ' + BRL(r.valorAgora) : r.pagamento === 'pix_integral' ? 'Pix integral ' + BRL(r.valorAgora) : 'Pagar no dia';
-  const msgOi = encodeURIComponent(`Oi, Mirian! Sou ${$('nome').value.trim()}. Agendei ${r.servico} para ${state.data.split('-').reverse().join('/')} às ${state.hora}. Pagamento: ${pagLabel}.`);
+  const msgOi = encodeURIComponent(msgConfirmacao('Oi, Mirian!', nomeCli, r.servico, dataBR, state.hora, pagTxt, $('whats').value.trim()));
   $('btn-whats-oi').href = 'https://wa.me/' + r.whatsapp + '?text=' + msgOi;
   if (r.pagamento && r.pagamento.startsWith('pix')) {
     $('pix-texto').innerHTML = `Valor a pagar agora: <b>${BRL(r.valorAgora)}</b><br>Chave Pix: <b>${r.pixKey || 'a confirmar com a Mirian'}</b>`;
-    const msgPix = encodeURIComponent(`Oi, Mirian! Sou ${$('nome').value.trim()}. Agendei ${r.servico} para ${state.data.split('-').reverse().join('/')} às ${state.hora}. Pagamento: ${pagLabel}. Segue o comprovante do Pix.`);
+    const msgPix = encodeURIComponent(msgConfirmacao('Oi, Mirian!', nomeCli, r.servico, dataBR, state.hora, pagTxt, $('whats').value.trim()) + '\nSegue o comprovante do Pix:');
     $('btn-whats-pix').href = 'https://wa.me/' + r.whatsapp + '?text=' + msgPix;
     $('modal-pix').classList.remove('hidden');
   }
