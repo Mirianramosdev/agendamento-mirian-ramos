@@ -35,7 +35,73 @@ async function init() {
     TOKEN = r.token; sessionStorage.setItem(TOKEN_KEY, TOKEN); enterApp();
   };
 }
-function enterApp() { $('login-card').classList.add('hidden'); $('app').classList.remove('hidden'); loadAgenda(); loadBloqueados(); loadClientes(); loadRelatorio('mes'); loadFinancas(); loadEstoque(); loadServicos(); loadConfig(); setupNovoAgendamento(); wire(); }
+function enterApp() { $('login-card').classList.add('hidden'); $('app').classList.remove('hidden'); loadAgenda(); loadBloqueados(); loadClientes(); loadRelatorio('mes'); loadFinancas(); loadEstoque(); loadServicos(); loadConfig(); setupNovoAgendamento(); setupNotificacoes(); wire(); }
+// Notificações push no celular da Mirian: quando uma cliente agenda,
+// o celular dela toca e mostra o pop-up, mesmo com o site fechado.
+// No iPhone, o push só funciona no site instalado na tela inicial pelo
+// Safari (iOS 16.4+): se não estiver instalado, o navegador nem oferece
+// o PushManager — e a mensagem explica isso para ela.
+function urlBase64ParaUint8(chave) {
+  const pad = '='.repeat((4 - (chave.length % 4)) % 4);
+  const b64 = (chave + pad).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(b64);
+  return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+}
+async function pushPost(action, body) {
+  const r = await fetch('/api/push', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, token: TOKEN, ...(body || {}) }) });
+  return r.json();
+}
+async function atualizarStatusNotif() {
+  const st = $('notif-status'); if (!st) return;
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    st.textContent = 'Notificações ainda não disponíveis neste navegador. No iPhone: abra o site no Safari, toque em Compartilhar e em "Adicionar à Tela de Início", depois abra o site pelo ícone novo na tela inicial e volte aqui.';
+    return;
+  }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    const perm = Notification.permission;
+    st.textContent = sub
+      ? 'Notificações ativadas neste celular. Quando uma cliente agendar, o aviso chega com som.'
+      : perm === 'denied'
+        ? 'Você negou as notificações neste celular. Para voltar a receber, ative nas Ajustes do iPhone > Safari (ou no app instalado) > Notificações.'
+        : 'Notificações desativadas neste celular. Toque em "Ativar notificações no celular" e permita quando o iPhone perguntar.';
+  } catch (e) { st.textContent = 'Não foi possível verificar as notificações neste celular.'; }
+}
+function setupNotificacoes() {
+  atualizarStatusNotif();
+  $('ativar-notif').onclick = async () => {
+    const msg = $('notif-msg');
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+      msg.textContent = 'Este navegador não permite notificações. No iPhone, instale o site na tela inicial pelo Safari (Compartilhar > Adicionar à Tela de Início) e abra pelo ícone novo.';
+      return;
+    }
+    try {
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      const vk = await fetch('/api/push?action=vapid-public-key').then((r) => r.json());
+      if (!vk.ok) { msg.textContent = vk.error || 'Notificações ainda não configuradas no servidor. Faltam as chaves VAPID nas variáveis de ambiente da Vercel.'; return; }
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') { msg.textContent = 'Você não permitiu as notificações. Toque de novo em Ativar e escolha Permitir quando o iPhone perguntar.'; atualizarStatusNotif(); return; }
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ParaUint8(vk.publicKey) });
+      const r = await pushPost('subscribe', { subscription: sub.toJSON() });
+      msg.textContent = r.ok ? 'Notificações ativadas! Toque em "Enviar notificação de teste" para conferir.' : (r.error || 'Não foi possível ativar.');
+      atualizarStatusNotif();
+    } catch (e) { msg.textContent = 'Não foi possível ativar as notificações neste celular. Confira se o site está instalado na tela inicial pelo Safari.'; }
+  };
+  $('testar-notif').onclick = async () => {
+    const r = await pushPost('test', {});
+    $('notif-msg').textContent = r.ok ? 'Notificação de teste enviada! Olhe a tela do celular.' : (r.error || 'Não foi possível enviar o teste.');
+  };
+  $('desativar-notif').onclick = async () => {
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) { await pushPost('unsubscribe', { subscription: sub.toJSON() }); await sub.unsubscribe(); }
+    } catch (e) {}
+    $('notif-msg').textContent = 'Notificações desativadas neste celular.';
+    atualizarStatusNotif();
+  };
+}
 // Agendamento manual: a Mirian agenda pela cliente que pediu no WhatsApp
 // ou pessoalmente e não sabe usar o site. Preenche o formulário com os
 // dados que a cliente mandou e o horário fica bloqueado como no site.

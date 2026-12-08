@@ -5,6 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#f1e7c8">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Mirian Ramos">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <title>Área da Mirian — Agendamentos</title>
 <link rel="stylesheet" href="/style.css">
 </head>
@@ -117,6 +122,13 @@
       <select id="cfg-festivo"><option value="false">Desligado</option><option value="true">Ligado</option></select>
       <p class="step-sub">Com o modo festivo ligado, a cliente só reserva com Pix (sinal de 50% ou integral) e vê o aviso de cancelamento com menos de 3 horas (art. 418 do Código Civil).</p>
       <button id="salvar-config">Salvar configurações</button><span id="cfg-msg"></span>
+      <h3>Notificações no celular</h3>
+      <p class="step-sub">Quando uma cliente agendar no site, você recebe um aviso com som na tela do celular, mesmo com o site fechado. Para funcionar no iPhone, instale o site na tela inicial pelo Safari (Compartilhar &gt; Adicionar à Tela de Início) e abra por esse ícone.</p>
+      <p id="notif-status">Verificando notificações…</p>
+      <button id="ativar-notif">Ativar notificações no celular</button>
+      <button id="testar-notif" class="sec">Enviar notificação de teste</button>
+      <button id="desativar-notif" class="sec">Desativar</button>
+      <span id="notif-msg"></span>
     </section>
   </div>
 </main>
@@ -125,5 +137,6 @@
   <p>Área privada — só a Mirian vê esta página.</p>
 </footer>
 <script src="/admin.js"></script>
+<script>if ('serviceWorker' in navigator) { window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {})); }</script>
 </body>
 </html>
