@@ -98,7 +98,26 @@ async function init() {
     TOKEN = r.token; sessionStorage.setItem(TOKEN_KEY, TOKEN); enterApp();
   };
 }
-function enterApp() { $('login-card').classList.add('hidden'); $('app').classList.remove('hidden'); loadDashboard(); loadAgenda(); loadAgendaCal(); loadBloqueados(); loadClientes(); loadRelatorio('mes'); loadFinancas(); loadEstoque(); loadServicos(); loadConfig(); setupNovoAgendamento(); setupNotificacoes(); wire(); }
+function enterApp() { $('login-card').classList.add('hidden'); $('app').classList.remove('hidden'); loadDashboard(); loadAgenda(); loadAgendaCal(); loadBloqueados(); loadClientes(); loadRelatorio('mes'); loadFinancas(); loadEstoque(); loadServicos(); loadConfig(); setupNovoAgendamento(); setupNotificacoes(); wire(); iniciarAtualizacaoAutomatica(); }
+// O status "Pago" de quem pagou pelo checkout chega sozinho: o servidor
+// marca a reserva como paga quando a InfinitePay confirma (webhook), e
+// aqui a tela só busca os dados novos de tempos em tempos — a Mirian
+// nunca precisa marcar pago na mão para pagamento do checkout.
+// Não atualiza com a aba escondida nem enquanto ela digita num campo,
+// para não atrapalhar o que ela está fazendo.
+let atualizacaoAutomaticaIniciada = false;
+function iniciarAtualizacaoAutomatica() {
+  if (atualizacaoAutomaticaIniciada) return;
+  atualizacaoAutomaticaIniciada = true;
+  const atualizar = () => {
+    if (document.hidden || $('app').classList.contains('hidden')) return;
+    const foco = document.activeElement;
+    if (foco && ['INPUT', 'TEXTAREA', 'SELECT'].includes(foco.tagName)) return;
+    loadDashboard(); loadAgenda(); loadAgendaCal();
+  };
+  setInterval(atualizar, 30000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) atualizar(); });
+}
 // Notificações push no celular da Mirian: quando uma cliente agenda,
 // o celular dela toca e mostra o pop-up, mesmo com o site fechado.
 // No iPhone, o push só funciona no site instalado na tela inicial pelo
