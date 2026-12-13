@@ -174,8 +174,10 @@
       <label for="cfg-infinite-tag">InfiniteTag (seu nome de usuário na InfinitePay, sem o $)</label><input id="cfg-infinite-tag" placeholder="Ex.: mirianramos" autocomplete="off">
       <label for="cfg-infinite-key">Chave de API (começa com inchk_)</label><input id="cfg-infinite-key" type="password" placeholder="Cole a chave aqui" autocomplete="off">
       <p class="step-sub" id="infinite-status">Verificando…</p>
+      <p class="step-sub hidden" id="infinite-erro"></p>
       <p class="step-sub">A chave fica guardada só no servidor e nunca aparece de novo na tela. Se deixar o campo da chave vazio e salvar, a chave já guardada continua valendo.</p>
       <button id="salvar-infinite">Salvar pagamento automático</button>
+      <button id="testar-infinite" class="sec">Testar conexão</button>
       <button id="remover-infinite" class="sec hidden">Remover a chave salva</button>
       <span id="infinite-msg"></span>
       <h3>Notificações no celular</h3>

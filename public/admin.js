@@ -412,6 +412,20 @@ function wire() {
     atualizarStatusInfinite(r);
     $('infinite-msg').textContent = 'Chave removida. Pagamento automático desligado.';
   };
+  // Testar conexão: cria um link real de R$ 1,00 na InfinitePay (sem
+  // agendamento e sem precisar pagar) e mostra o resultado na tela,
+  // incluindo a mensagem da InfinitePay se ela recusar.
+  $('testar-infinite').onclick = async () => {
+    const btn = $('testar-infinite');
+    btn.disabled = true;
+    $('infinite-msg').textContent = 'Testando a conexão com a InfinitePay…';
+    try {
+      const r = await admin('test-infinitepay', {});
+      if (!r.ok) { $('infinite-msg').textContent = r.error || 'Não foi possível testar.'; return; }
+      $('infinite-msg').textContent = r.mensagem || (r.sucesso ? 'Conexão funcionando!' : 'A InfinitePay recusou o teste.');
+      atualizarStatusInfinite({ infiniteTag: $('cfg-infinite-tag').value, infiniteApiKeySalva: true, infiniteUltimoErro: r.infiniteUltimoErro, infiniteUltimoErroEm: r.infiniteUltimoErroEm });
+    } finally { btn.disabled = false; }
+  };
   // Auto-logout ao sair da aba (ela gosta dessa proteção).
   window.addEventListener('pagehide', () => { if (TOKEN) navigator.sendBeacon('/api/admin', JSON.stringify({ action: 'logout', token: TOKEN })); sessionStorage.removeItem(TOKEN_KEY); });
 }
@@ -811,6 +825,24 @@ function atualizarStatusInfinite(cfg) {
         : 'Pagamento automático desligado. Preencha a InfiniteTag e a chave de API para ligar.';
   $('cfg-infinite-key').placeholder = temChave ? 'Chave já salva (••••) — cole outra só para trocar' : 'Cole a chave aqui';
   $('remover-infinite').classList.toggle('hidden', !temChave);
+  // Último erro ao criar link de pagamento (diagnóstico, sem a chave):
+  // ajuda a Mirian a ver o que a InfinitePay respondeu quando algo falha.
+  const erroEl = $('infinite-erro');
+  if (erroEl) {
+    const erro = String(cfg.infiniteUltimoErro || '').trim();
+    if (erro) {
+      let quando = '';
+      if (cfg.infiniteUltimoErroEm) {
+        const d = new Date(cfg.infiniteUltimoErroEm);
+        if (!isNaN(d)) quando = ' (' + d.toLocaleString('pt-BR', { timeZone: 'America/Cuiaba', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + ')';
+      }
+      erroEl.textContent = 'Último erro ao criar link de pagamento' + quando + ': ' + erro;
+      erroEl.classList.remove('hidden');
+    } else {
+      erroEl.textContent = '';
+      erroEl.classList.add('hidden');
+    }
+  }
 }
 async function loadConfig() {
   const r = await admin('get-config', {}); if (!r.ok) return;
