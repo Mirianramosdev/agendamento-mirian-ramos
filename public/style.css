@@ -210,6 +210,15 @@ button.btn-verde{background:#1faa55}
 }
 .pag-espera-txt{margin:0;color:var(--muted);max-width:420px}
 @media (prefers-reduced-motion: reduce){.pag-spinner{animation:none}}
+/* Pix dentro do site (Mercado Pago): QR Code, copia e cola e timer */
+.pix-qr{text-align:center;padding:18px 10px 8px;display:grid;justify-items:center;gap:12px}
+.pix-qr.hidden{display:none}
+.pix-qr-valor{font-family:Georgia,"Times New Roman",serif;font-size:2rem;font-weight:600;color:var(--olive-dark);line-height:1}
+.pix-qr-img{width:min(240px,70vw);height:auto;background:#fff;border:1.5px solid var(--gold-soft);border-radius:16px;padding:10px}
+.pix-qr-txt{margin:0;color:var(--muted);max-width:420px}
+.pix-qr-codigo{width:100%;box-sizing:border-box;background:var(--bg-soft);border:1.5px solid var(--border);border-radius:12px;padding:12px;font-size:.85rem;word-break:break-all;color:var(--ink,#333)}
+.pix-qr button{width:100%;max-width:420px}
+.pix-qr-timer{font-family:Georgia,"Times New Roman",serif;font-size:1.5rem;font-weight:600;color:var(--gold,#8a6d2f);font-variant-numeric:tabular-nums;letter-spacing:.04em}
 .check{list-style:none;margin:14px 0 0;padding:12px 0 0;border-top:1px solid rgba(244,238,216,.22);display:grid;gap:5px;font-size:.95rem}
 .check li.done{color:#fff}
 .check li.missing{color:#d9d2ae}

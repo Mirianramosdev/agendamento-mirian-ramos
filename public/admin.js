@@ -445,6 +445,39 @@ function wire() {
       atualizarStatusInfinite({ infiniteTag: $('cfg-infinite-tag').value, infiniteApiKeySalva: true, infiniteUltimoErro: r.infiniteUltimoErro, infiniteUltimoErroEm: r.infiniteUltimoErroEm });
     } finally { btn.disabled = false; }
   };
+  // Pix dentro do site (Mercado Pago): salva o access token + e-mail do
+  // studio. O campo do token começa sempre vazio (ele nunca volta para
+  // a tela); salvar com ele vazio mantém o token já guardado.
+  $('salvar-mp').onclick = async () => {
+    const r = await admin('set-mercadopago', { mpAccessToken: $('cfg-mp-token').value, mpPayerEmail: $('cfg-mp-email').value });
+    if (!r.ok) return ($('mp-msg').textContent = r.error || 'Não foi possível salvar.');
+    $('cfg-mp-token').value = '';
+    atualizarStatusMP(r);
+    $('mp-msg').textContent = r.pixQrAtivo
+      ? 'Pronto! Pix dentro do site ligado: QR Code e copia e cola no seu site, confirmação automática.'
+      : 'Salvo. Para ligar o Pix dentro do site, cole o access token do Mercado Pago.';
+  };
+  $('remover-mp').onclick = async () => {
+    if (!confirm('Remover o access token salvo? O Pix dentro do site desliga e volta para o checkout da InfinitePay (ou chave Pix + comprovante).')) return;
+    const r = await admin('remove-mercadopago-token', {});
+    if (!r.ok) return ($('mp-msg').textContent = r.error || 'Não foi possível remover.');
+    $('cfg-mp-token').value = '';
+    atualizarStatusMP(r);
+    $('mp-msg').textContent = 'Token removido. Pix dentro do site desligado.';
+  };
+  // Testar conexão: pergunta ao Mercado Pago quem é a dona do token,
+  // sem criar cobrança, e mostra o resultado na tela.
+  $('testar-mp').onclick = async () => {
+    const btn = $('testar-mp');
+    btn.disabled = true;
+    $('mp-msg').textContent = 'Testando a conexão com o Mercado Pago…';
+    try {
+      const r = await admin('test-mercadopago', {});
+      if (!r.ok) { $('mp-msg').textContent = r.error || 'Não foi possível testar.'; return; }
+      $('mp-msg').textContent = r.mensagem || (r.sucesso ? 'Conexão funcionando!' : 'O Mercado Pago recusou o teste.');
+      atualizarStatusMP({ mpAccessTokenSalvo: true, mpUltimoErro: r.mpUltimoErro, mpUltimoErroEm: r.mpUltimoErroEm });
+    } finally { btn.disabled = false; }
+  };
   // Auto-logout ao sair da aba (ela gosta dessa proteção).
   window.addEventListener('pagehide', () => { if (TOKEN) navigator.sendBeacon('/api/admin', JSON.stringify({ action: 'logout', token: TOKEN })); sessionStorage.removeItem(TOKEN_KEY); });
 }
@@ -863,6 +896,33 @@ function atualizarStatusInfinite(cfg) {
     }
   }
 }
+// Mostra se o Pix dentro do site (Mercado Pago) está ligado, sem nunca
+// mostrar o access token.
+function atualizarStatusMP(cfg) {
+  const el = $('mp-status'); if (!el) return;
+  const temToken = !!cfg.mpAccessTokenSalvo;
+  el.textContent = temToken
+    ? 'Pix dentro do site ligado (token salvo ••••): QR Code e copia e cola no seu site, confirmação automática.'
+    : 'Pix dentro do site desligado. Cole o access token do Mercado Pago para ligar.';
+  $('cfg-mp-token').placeholder = temToken ? 'Token já salvo (••••) — cole outro só para trocar' : 'Cole o access token aqui';
+  $('remover-mp').classList.toggle('hidden', !temToken);
+  const erroEl = $('mp-erro');
+  if (erroEl) {
+    const erro = String(cfg.mpUltimoErro || '').trim();
+    if (erro) {
+      let quando = '';
+      if (cfg.mpUltimoErroEm) {
+        const d = new Date(cfg.mpUltimoErroEm);
+        if (!isNaN(d)) quando = ' (' + d.toLocaleString('pt-BR', { timeZone: 'America/Cuiaba', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + ')';
+      }
+      erroEl.textContent = 'Último erro ao gerar o QR Code Pix' + quando + ': ' + erro;
+      erroEl.classList.remove('hidden');
+    } else {
+      erroEl.textContent = '';
+      erroEl.classList.add('hidden');
+    }
+  }
+}
 async function loadConfig() {
   const r = await admin('get-config', {}); if (!r.ok) return;
   $('cfg-start').value = r.config.startDate || ''; $('cfg-pix').value = r.config.pixKey || '';
@@ -871,6 +931,11 @@ async function loadConfig() {
   $('cfg-infinite-tag').value = r.config.infiniteTag || '';
   $('cfg-infinite-key').value = '';
   atualizarStatusInfinite(r.config);
+  // Pix dentro do site: o e-mail do studio aparece; o access token
+  // nunca volta para a tela — só o aviso de que existe um salvo.
+  $('cfg-mp-token').value = '';
+  $('cfg-mp-email').value = r.config.mpPayerEmail || '';
+  atualizarStatusMP(r.config);
   // WhatsApp de atendimento: o campo mostra o número formatado (com DDD),
   // e o campo de exibição mostra como ele aparece no site para as clientes.
   const _w = String(r.config.whatsapp || '').replace(/\D/g, '').replace(/^55/, '');

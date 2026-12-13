@@ -169,8 +169,20 @@
       <select id="cfg-festivo"><option value="false">Desligado</option><option value="true">Ligado</option></select>
       <p class="step-sub">Com o modo festivo ligado, a cliente só reserva com Pix (sinal de 50% ou integral) e vê o aviso de cancelamento com menos de 3 horas (art. 418 do Código Civil).</p>
       <button id="salvar-config">Salvar configurações</button><span id="cfg-msg"></span>
+      <h3>Pix dentro do site (Mercado Pago)</h3>
+      <p class="step-sub">Com o access token do Mercado Pago preenchido aqui, a cliente que escolher Pix (sinal ou integral) paga com <b>QR Code e copia e cola dentro do seu próprio site</b>, com o timer contando e a confirmação automática em tempo real — sem sair do site e sem preencher nome, telefone e e-mail de novo. O cartão de crédito continua na InfinitePay, abaixo. Sem preencher, o Pix volta para o checkout da InfinitePay (ou chave Pix + comprovante).</p>
+      <p class="step-sub">Onde pegar o token: no Mercado Pago, em <b>Suas integrações → sua aplicação → Credenciais de produção → Access Token</b> (começa com APP_USR-). Suas chaves Pix precisam estar cadastradas na conta.</p>
+      <label for="cfg-mp-token">Access token do Mercado Pago (começa com APP_USR-)</label><input id="cfg-mp-token" type="password" placeholder="Cole o access token aqui" autocomplete="off">
+      <label for="cfg-mp-email">E-mail do studio (opcional)</label><input id="cfg-mp-email" type="email" placeholder="Ex.: studiomrnails7@gmail.com" autocomplete="off">
+      <p class="step-sub" id="mp-status">Verificando…</p>
+      <p class="step-sub hidden" id="mp-erro"></p>
+      <p class="step-sub">O token fica guardado só no servidor e nunca aparece de novo na tela. Se deixar o campo do token vazio e salvar, o token já guardado continua valendo. O e-mail do studio é usado na cobrança Pix para a cliente não precisar informar e-mail nem CPF.</p>
+      <button id="salvar-mp">Salvar Pix dentro do site</button>
+      <button id="testar-mp" class="sec">Testar conexão</button>
+      <button id="remover-mp" class="sec hidden">Remover o token salvo</button>
+      <span id="mp-msg"></span>
       <h3>Pagamento automático (InfinitePay)</h3>
-      <p class="step-sub">Com a InfiniteTag e a chave de API preenchidas aqui, a cliente que escolher Pix (sinal ou integral) paga na página segura da InfinitePay, no Pix ou no cartão, e o pagamento confirma sozinho no seu dashboard — sem depender de comprovante no WhatsApp. Sem preencher, continua o jeito de sempre: chave Pix + comprovante.</p>
+      <p class="step-sub">Com a InfiniteTag e a chave de API preenchidas aqui, a cliente que escolher <b>cartão de crédito</b> paga na página segura da InfinitePay (à vista ou parcelado) e o pagamento confirma sozinho no seu dashboard. O Pix só usa a InfinitePay se o Mercado Pago acima não estiver configurado. Sem preencher, continua o jeito de sempre: chave Pix + comprovante.</p>
       <label for="cfg-infinite-tag">InfiniteTag (seu nome de usuário na InfinitePay, sem o $)</label><input id="cfg-infinite-tag" placeholder="Ex.: mirianramos" autocomplete="off">
       <label for="cfg-infinite-key">Chave de API (começa com inchk_)</label><input id="cfg-infinite-key" type="password" placeholder="Cole a chave aqui" autocomplete="off">
       <p class="step-sub" id="infinite-status">Verificando…</p>

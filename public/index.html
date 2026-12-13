@@ -88,6 +88,19 @@
       <div class="pag-timer" id="pag-timer">00:00</div>
       <p class="pag-espera-txt">Seu horário está reservado. Assim que o pagamento for confirmado, esta tela atualiza sozinha.</p>
     </div>
+    <!-- Pix dentro do site (Mercado Pago): QR Code dinâmico + copia e
+         cola, timer de validade contando e confirmação automática.
+         A cliente não sai do site nem preenche nada de novo. -->
+    <div id="pix-qr" class="pix-qr hidden" role="status" aria-live="polite">
+      <div class="pix-qr-valor" id="pix-qr-valor"></div>
+      <img id="pix-qr-img" class="pix-qr-img" alt="QR Code Pix para pagar o agendamento" width="240" height="240">
+      <p class="pix-qr-txt">Abra o aplicativo do seu banco, escolha <b>Pagar com Pix</b> e aponte a câmera para o QR Code — ou copie o código abaixo e cole no banco.</p>
+      <div class="pix-qr-codigo" id="pix-qr-codigo"></div>
+      <button type="button" id="copiar-codigo-pix">Copiar código Pix</button>
+      <div class="pix-qr-timer" id="pix-qr-timer"></div>
+      <p class="pag-espera-txt">Seu horário está reservado. Assim que o pagamento for confirmado, esta tela atualiza sozinha.</p>
+      <button type="button" class="sec hidden" id="gerar-novo-codigo">Gerar novo código</button>
+    </div>
     <div id="pag-status"></div>
     <a id="btn-pagar" href="#" class="hidden"><button class="whats">Pagar agora no Pix ou cartão</button></a>
     <!-- Contato opcional: com checkout/pagar no dia a confirmação é do

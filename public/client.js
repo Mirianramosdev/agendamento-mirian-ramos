@@ -37,10 +37,15 @@ let AV = null; // última disponibilidade devolvida pelo servidor (inclui dias b
 let state = { servico: null, data: '', hora: '', pagamento: '', pixChoice: '' };
 let monthCursor = new Date();
 let confirmando = false; // trava o botão enquanto cria a reserva/link (sem toque duplo)
-// Pré-pago com pagamento automático: ao tocar no botão final, a cliente
-// vai DIRETO para o checkout seguro da InfinitePay (pedido da Mirian:
-// seguro e prático, sem tela intermediária).
-const prePagoAutomatico = () => !!(CFG && CFG.pagamentoAutomatico && ['pix_sinal', 'pix_integral', 'cartao_integral'].includes(state.pagamento));
+// Pré-pago automático: Pix com QR Code dentro do site (Mercado Pago)
+// ou checkout seguro da InfinitePay (cartão, ou Pix sem Mercado Pago).
+// Nos dois casos o botão final é "Confirmar e pagar", sem tela
+// intermediária e sem a cliente preencher nada de novo.
+const pixQrAtivo = () => !!(CFG && CFG.pixQrAtivo);
+const prePagoAutomatico = () => !!(CFG && (
+  (['pix_sinal', 'pix_integral'].includes(state.pagamento) && (CFG.pixQrAtivo || CFG.pagamentoAutomatico))
+  || (state.pagamento === 'cartao_integral' && CFG.pagamentoAutomatico)
+));
 const PROGRESS_KEY = 'mirian-progresso-v1';
 
 async function api(action, opts) {
@@ -107,12 +112,14 @@ async function init() {
 function configurarFim(modo) {
   const espera = modo === 'espera' || modo === 'timeout';
   const manual = modo === 'manual';
+  const pixqr = modo === 'pixqr';
   $('pag-espera').classList.toggle('hidden', !espera);
-  $('fim-extras').classList.toggle('hidden', espera);
+  $('pix-qr').classList.toggle('hidden', !pixqr);
+  $('fim-extras').classList.toggle('hidden', espera || pixqr);
   $('alerta-whats-fim').classList.toggle('hidden', !manual);
   $('btn-whats-oi').classList.toggle('hidden', !manual);
   $('btn-whats').classList.toggle('hidden', !manual);
-  $('btn-whats-opcional').classList.toggle('hidden', modo === 'espera' || manual);
+  $('btn-whats-opcional').classList.toggle('hidden', modo === 'espera' || manual || pixqr);
 }
 // Timer da tela de espera: conta o tempo aguardando a confirmação,
 // como nos outros sites (mm:ss), enquanto o servidor confere o
@@ -130,6 +137,104 @@ function iniciarTimerEspera() {
 }
 function pararTimerEspera() { if (timerEspera) { clearInterval(timerEspera); timerEspera = null; } }
 
+// ---- Pix dentro do site (Mercado Pago): QR Code + copia e cola ----
+// A cliente paga sem sair do site e sem preencher nada de novo. A tela
+// mostra o valor, o QR Code, o código para copiar e o timer de
+// validade contando; a cada 2 segundos pergunta ao servidor se já
+// confirmou (webhook do Mercado Pago ou conferência direta) e vira
+// "Pagamento confirmado! 🎉" sozinha. Sem orientação de WhatsApp para
+// confirmar — a confirmação é do próprio sistema; depois de pago fica
+// só o botão discreto e opcional de contato.
+let pixQrGeracao = 0; // invalida timers/polling de um QR substituído
+let pixQrTimer = null;
+function pararPixQr() {
+  pixQrGeracao++;
+  if (pixQrTimer) { clearInterval(pixQrTimer); pixQrTimer = null; }
+}
+function mostrarPixQr(info, pixQr) {
+  // info: { bookingId, nome, servico, data, hora, pagamento, preco, valorAgora, whatsappCliente }
+  const geracao = ++pixQrGeracao;
+  if (pixQrTimer) { clearInterval(pixQrTimer); pixQrTimer = null; }
+  const fim = $('fim');
+  fim.classList.remove('hidden');
+  $('fim-titulo').textContent = 'Pague com Pix';
+  $('fim-texto').innerHTML = `<b>${escHtml(info.servico)}</b> — ${info.data.split('-').reverse().join('/')} às ${info.hora}`;
+  $('pag-status').innerHTML = '';
+  configurarFim('pixqr');
+  $('pix-qr-valor').textContent = BRL(info.valorAgora);
+  const img = $('pix-qr-img');
+  if (pixQr.qrCodeBase64) { img.src = 'data:image/png;base64,' + pixQr.qrCodeBase64; img.classList.remove('hidden'); }
+  else img.classList.add('hidden');
+  $('pix-qr-codigo').textContent = pixQr.qrCode || '';
+  const btnCopiar = $('copiar-codigo-pix');
+  btnCopiar.textContent = 'Copiar código Pix';
+  btnCopiar.onclick = () => { if (navigator.clipboard) navigator.clipboard.writeText(pixQr.qrCode || ''); btnCopiar.textContent = 'Código copiado!'; };
+  $('gerar-novo-codigo').classList.add('hidden');
+  // Guarda para a tela voltar igual se o navegador recarregar enquanto
+  // a cliente está no aplicativo do banco pagando.
+  try { sessionStorage.setItem('mirian-pix-pendente', JSON.stringify({ info, pixQr })); } catch (e) {}
+  const dataBR = info.data.split('-').reverse().join('/');
+  $('btn-whats-opcional').href = 'https://wa.me/' + CFG.whatsapp + '?text=' + encodeURIComponent('Olá, Mirian! Sou ' + info.nome + ', acabei de agendar ' + info.servico + ' para ' + dataBR + ' às ' + info.hora + '.');
+  window.scrollTo({ top: fim.offsetTop - 20, behavior: 'smooth' });
+
+  const expiraEm = pixQr.expiraEm ? new Date(pixQr.expiraEm).getTime() : Date.now() + 30 * 60 * 1000;
+  const pintarTimer = () => {
+    const resta = Math.max(0, Math.floor((expiraEm - Date.now()) / 1000));
+    $('pix-qr-timer').textContent = resta > 0
+      ? '⏳ Código válido por ' + String(Math.floor(resta / 60)).padStart(2, '0') + ':' + String(resta % 60).padStart(2, '0')
+      : 'Este código expirou.';
+    return resta;
+  };
+  pintarTimer();
+  pixQrTimer = setInterval(() => { if (geracao === pixQrGeracao) pintarTimer(); }, 1000);
+
+  $('gerar-novo-codigo').onclick = async () => {
+    const btn = $('gerar-novo-codigo');
+    btn.disabled = true; btn.textContent = 'Gerando novo código…';
+    try {
+      const r = await api('pix-novo-codigo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bookingId: info.bookingId }) });
+      if (r.ok && r.pago) return aplicarPixPago(info);
+      if (r.ok && r.pixQr) return mostrarPixQr(info, r.pixQr);
+      btn.textContent = 'Gerar novo código';
+      showError(r.error || 'Não foi possível gerar um novo código agora. Tente de novo.');
+    } catch (e) {
+      btn.textContent = 'Gerar novo código';
+      showError('Não foi possível gerar um novo código agora. Confira sua internet e tente de novo.');
+    } finally { btn.disabled = false; }
+  };
+
+  // Conferência automática: pergunta ao servidor a cada 2 segundos até
+  // confirmar ou o código expirar. Quem marca pago é sempre o servidor.
+  (async () => {
+    while (geracao === pixQrGeracao) {
+      try {
+        const r = await api('payment-status&bookingId=' + encodeURIComponent(info.bookingId));
+        if (geracao !== pixQrGeracao) return;
+        if (r.ok && r.pago) return aplicarPixPago(info);
+      } catch (e) {}
+      if (Date.now() >= expiraEm) {
+        if (geracao !== pixQrGeracao) return;
+        pintarTimer();
+        $('pag-status').innerHTML = '<p>Seu horário continua reservado. Gere um novo código para pagar.</p>';
+        $('gerar-novo-codigo').classList.remove('hidden');
+        return;
+      }
+      await new Promise((res) => setTimeout(res, 2000));
+    }
+  })();
+}
+function aplicarPixPago(info) {
+  pararPixQr();
+  configurarFim('automatico');
+  $('fim-titulo').textContent = 'Pagamento confirmado! 🎉';
+  $('pag-status').innerHTML = '<p><b>Seu horário está garantido.</b> Te espero no studio! 💛</p>';
+  $('btn-pagar').classList.add('hidden');
+  window.__booking = { servico: info.servico, preco: info.preco, pagamento: info.pagamento, valorAgora: info.valorAgora };
+  state.data = info.data; state.hora = info.hora;
+  $('nome').value = info.nome || ''; $('whats').value = info.whatsappCliente || '';
+  try { sessionStorage.removeItem('mirian-pix-pendente'); } catch (e) {}
+}
+
 // A cliente voltou da página de pagamento da InfinitePay
 // (/?pagamento=retorno&reserva=ID, com receipt_url, order_nsu, slug,
 // capture_method e transaction_nsu que a InfinitePay acrescenta).
@@ -138,7 +243,16 @@ function pararTimerEspera() { if (timerEspera) { clearInterval(timerEspera); tim
 // servidor (webhook + payment_check), nunca só da volta da cliente.
 async function tratarRetornoPagamento() {
   const params = new URLSearchParams(location.search);
-  if (params.get('pagamento') !== 'retorno') return;
+  if (params.get('pagamento') !== 'retorno') {
+    // Pix dentro do site: se a página recarregou enquanto a cliente
+    // pagava no aplicativo do banco, a tela do QR Code volta igual e
+    // a conferência automática continua.
+    try {
+      const salvo = JSON.parse(sessionStorage.getItem('mirian-pix-pendente') || 'null');
+      if (salvo && salvo.info && salvo.pixQr) mostrarPixQr(salvo.info, salvo.pixQr);
+    } catch (e) {}
+    return;
+  }
   const bookingId = params.get('reserva') || params.get('order_nsu') || '';
   if (!bookingId) return;
   let pendente = null;
@@ -305,9 +419,11 @@ function renderPayment() {
     const linhas = state.pagamento === 'pix_integral'
       ? [['Valor do procedimento', BRL(p)], ['Você paga agora <small>(5% de desconto no Pix)</small>', BRL(valorAgora), true]]
       : [['Valor do procedimento', BRL(p)], ['Você paga agora <small>(sinal de 50%)</small>', BRL(valorAgora), true], ['Restante no dia', BRL(p - valorAgora)]];
-    // Pagamento automático ligado: a cliente paga na página segura da
-    // InfinitePay e a confirmação chega sozinha — nada de chave Pix
-    // nem comprovante no WhatsApp.
+    // Pix dentro do site (Mercado Pago): QR Code aqui mesmo, sem sair
+    // do site e sem preencher nada de novo. Sem Mercado Pago, mas com
+    // InfinitePay: página segura dela. Nos dois casos a confirmação
+    // chega sozinha — nada de chave Pix nem comprovante no WhatsApp.
+    if (pixQrAtivo()) { detalhe.innerHTML = bloco(linhas, '🔒 Pix seguro dentro do site: QR Code e copia e cola aqui mesmo, confirmação automática.'); return; }
     if (CFG.pagamentoAutomatico) { detalhe.innerHTML = bloco(linhas, notaCheckout); return; }
     const quando = state.data ? state.data.split('-').reverse().join('/') + (state.hora ? ' às ' + state.hora : '') : '';
     const nomeCli = $('nome').value.trim();
@@ -377,7 +493,9 @@ async function confirmar() {
   confirmando = true;
   const btn = $('confirmar');
   btn.disabled = true;
-  btn.textContent = prePagoAutomatico() ? 'Redirecionando para o pagamento seguro…' : 'Confirmando…';
+  btn.textContent = pixQrAtivo() && state.pagamento.startsWith('pix')
+    ? 'Gerando seu código Pix…'
+    : prePagoAutomatico() ? 'Redirecionando para o pagamento seguro…' : 'Confirmando…';
   let r;
   try {
     r = await api('book', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ servicoId: state.servico.id, data: state.data, hora: state.hora, nome: $('nome').value, whatsapp: $('whats').value, nascimento: $('nasc').value, pagamento: state.pagamento }) });
@@ -390,6 +508,17 @@ async function confirmar() {
     // Horário pode ter acabado de ser reservado por outra cliente: recarrega a disponibilidade.
     await renderCalendar();
     return showError(r.error || 'Não foi possível confirmar. Tente outro horário.');
+  }
+  // Pix dentro do site (Mercado Pago): QR Code + copia e cola aqui
+  // mesmo, timer contando e confirmação automática — sem sair do site.
+  if (r.pixQr && r.pixQr.qrCode) {
+    confirmando = false; renderResumo();
+    localStorage.removeItem(PROGRESS_KEY);
+    mostrarPixQr({
+      bookingId: r.bookingId, nome: $('nome').value.trim(), servico: r.servico, data: state.data, hora: state.hora,
+      pagamento: r.pagamento, preco: r.preco, valorAgora: r.valorAgora, whatsappCliente: $('whats').value.trim(),
+    }, r.pixQr);
+    return;
   }
   // Pré-pago com link criado: DIRETO para o checkout seguro da
   // InfinitePay, sem espera e sem tela intermediária. Os dados da
