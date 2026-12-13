@@ -4,7 +4,14 @@
 // - Recebe as notificações push de novo agendamento e mostra o pop-up
 //   com som (o som é o padrão do celular), mesmo com o site fechado.
 // - Ao tocar na notificação, abre a área da Mirian (/admin).
-const CACHE = 'mirian-ramos-v1';
+// - Páginas, CSS e JS são "rede primeiro": com internet, a cliente e a
+//   Mirian sempre veem a versão mais nova do site (foi o cache antigo
+//   que mostrou a chave Pix velha mesmo com o pagamento automático já
+//   ligado). Sem internet, cai para a cópia guardada.
+// - Imagens/ícones/logomarca são "cache primeiro" (quase nunca mudam).
+// - Ao publicar uma mudança grande, troque o número do CACHE abaixo
+//   para apagar as cópias antigas dos celulares.
+const CACHE = 'mirian-ramos-v2';
 const SHELL = ['/', '/admin', '/index.html', '/admin.html', '/style.css', '/client.js', '/admin.js', '/logo.png', '/manifest.json', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -21,6 +28,25 @@ self.addEventListener('fetch', (e) => {
   // API nunca vai para o cache: agendamento, horários e dados da admin
   // têm que ser sempre os dados frescos do servidor.
   if (url.pathname.startsWith('/api/')) return;
+  // Páginas, CSS e JS: rede primeiro, para nunca mostrar tela velha
+  // (ex.: chave Pix antiga depois de ligar o pagamento automático).
+  // A cópia guardada só entra se a rede falhar.
+  const fresco = e.request.mode === 'navigate'
+    || /\.(?:html|css|js|json)$/.test(url.pathname)
+    || url.pathname === '/' || url.pathname === '/admin';
+  if (fresco) {
+    e.respondWith(
+      fetch(e.request).then((res) => {
+        if (res && res.ok && url.origin === self.location.origin) {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
+        }
+        return res;
+      }).catch(() => caches.match(e.request))
+    );
+    return;
+  }
+  // Imagens, ícones e logomarca: cache primeiro, atualiza por trás.
   e.respondWith(
     caches.match(e.request).then((cached) => {
       const net = fetch(e.request).then((res) => {

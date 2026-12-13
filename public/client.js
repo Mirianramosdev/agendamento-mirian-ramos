@@ -227,7 +227,7 @@ function renderPayment() {
     // digita só na página segura da InfinitePay, depois de confirmar.
     detalhe.innerHTML = `<p>Valor no cartão: <b>${BRL(p)}</b> (valor cheio — o desconto de 5% é só no Pix).</p>`
       + `<div class="pix-detalhe"><p>Valor a pagar agora: <b>${BRL(p)}</b></p>`
-      + '<p>Ao confirmar o agendamento, você vai para a <b>página segura de pagamento</b> e paga no cartão de crédito, à vista ou parcelado. Os dados do cartão são digitados só lá, nunca neste site. A confirmação é automática. 💛</p></div>';
+      + '<p>Ao confirmar o agendamento, você vai para a <b>página segura de pagamento do InfinitePay</b> e paga no cartão de crédito, à vista ou parcelado. Os dados do cartão são digitados só lá, nunca neste site. A confirmação é automática. 💛</p></div>';
     return;
   }
   if (state.pagamento === 'pix_integral' || state.pagamento === 'pix_sinal') {
@@ -252,7 +252,7 @@ function renderPayment() {
     if (CFG.pagamentoAutomatico) {
       detalhe.innerHTML = base
         + `<div class="pix-detalhe"><p>Valor a pagar agora: <b>${BRL(valorAgora)}</b></p>`
-        + '<p>Ao confirmar o agendamento, você vai para a <b>página segura de pagamento</b> e paga no Pix ou no cartão. A confirmação é automática, sem precisar enviar comprovante. 💛</p></div>';
+        + '<p>Ao confirmar o agendamento, você será direcionada para a <b>página segura de pagamento do InfinitePay</b> para pagar por Pix. A confirmação é automática, sem precisar enviar comprovante. 💛</p></div>';
       return;
     }
     if (!CFG.pixKey) {
@@ -337,7 +337,7 @@ async function confirmar() {
       }));
     } catch (e) {}
     $('fim-titulo').textContent = 'Horário reservado! Falta só o pagamento';
-    $('pag-status').innerHTML = '<p>Você vai para a <b>página segura de pagamento</b> para pagar ' + BRL(r.valorAgora) + (r.pagamento === 'cartao_integral' ? ' no cartão de crédito, à vista ou parcelado' : ' no Pix ou no cartão') + '. Assim que o pagamento cair, a confirmação é automática. 💛</p>';
+    $('pag-status').innerHTML = '<p>Você vai para a <b>página segura de pagamento do InfinitePay</b> para pagar ' + BRL(r.valorAgora) + (r.pagamento === 'cartao_integral' ? ' no cartão de crédito, à vista ou parcelado' : ' no Pix') + '. Assim que o pagamento cair, a confirmação é automática. 💛</p>';
     const btnPagar = $('btn-pagar');
     btnPagar.href = r.paymentUrl;
     btnPagar.classList.remove('hidden');
