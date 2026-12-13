@@ -172,7 +172,8 @@ async function createCalendarEvent(cfg, booking) {
   const startStr = fmt(parseDate(booking.data), sh, sm);
   const endStr = fmt(endDate, eh, em);
   const pag = booking.pagamento === 'pix_sinal' ? `Sinal 50% Pix (R$ ${booking.valorAgora.toFixed(2).replace('.', ',')} + R$ ${(booking.preco - booking.valorAgora).toFixed(2).replace('.', ',')} no dia)`
-    : booking.pagamento === 'pix_integral' ? `Pix integral (R$ ${booking.valorAgora.toFixed(2).replace('.', ',')})` : 'Pagar no dia';
+    : booking.pagamento === 'pix_integral' ? `Pix integral (R$ ${booking.valorAgora.toFixed(2).replace('.', ',')})`
+    : booking.pagamento === 'cartao_integral' ? `Cartão de crédito (R$ ${booking.valorAgora.toFixed(2).replace('.', ',')})` : 'Pagar no dia';
   const ev = await cal.events.insert({
     calendarId: cfg.calendarId || process.env.CALENDAR_ID || 'primary',
     requestBody: {
@@ -223,7 +224,7 @@ async function sendPushToAll(payload) {
   }
   return { configured: true, sent, removed };
 }
-const PAGAMENTO_LABEL = { pix_sinal: 'Pix — sinal de 50%', pix_integral: 'Pix integral', pagar_no_dia: 'Pagar no dia' };
+const PAGAMENTO_LABEL = { pix_sinal: 'Pix — sinal de 50%', pix_integral: 'Pix integral', cartao_integral: 'Cartão de crédito', pagar_no_dia: 'Pagar no dia' };
 async function notifyBooking(booking) {
   const data = String(booking.data || '').split('-').reverse().join('/');
   return sendPushToAll({
@@ -239,6 +240,7 @@ async function notifyBooking(booking) {
 // "bruto" da aba Finanças):
 //   sinal pago        -> conta o valor do sinal (valorAgora)
 //   integral pago     -> conta o valor com desconto (valorAgora)
+//   cartão pago       -> conta o preço cheio (valorAgora = preco, sem desconto)
 //   pagar no dia pago -> conta o preço cheio (preco)
 //   não pago/cancelado -> conta 0
 // O valor entra no dia/mês do ATENDIMENTO (b.data), igual à aba Finanças.
@@ -299,6 +301,11 @@ async function dashboardData(agora) {
 //   -> { success, paid, amount, paid_amount, installments, capture_method }
 // - O webhook NÃO tem assinatura: o aviso sozinho não prova nada. Só
 //   marcamos pago depois que o payment_check responder paid: true.
+// SEGURANÇA DO CARTÃO: número, CVV e validade do cartão NUNCA passam
+// pelo site da Mirian — a cliente digita os dados do cartão só na página
+// hospedada da InfinitePay. Aqui só chegam os metadados da confirmação
+// (pago, valor, parcelas, forma de captura). Não criar campo de cartão
+// em nenhuma tela (cliente ou admin).
 const INFINITE_API = 'https://api.checkout.infinitepay.io';
 function infiniteTagLimpa(cfg) { return String((cfg && cfg.infiniteTag) || '').trim().replace(/^\$/, '').replace(/\s+/g, ''); }
 function infiniteConfigurado(cfg) { return !!(infiniteTagLimpa(cfg) && String((cfg && cfg.infiniteApiKey) || '').trim()); }
@@ -322,7 +329,7 @@ async function infinitePost(cfg, caminho, payload) {
 // aplicado na InfinitePay. Devolve a URL, ou '' se algo falhar (aí o
 // fluxo volta para a chave Pix + comprovante no WhatsApp, como antes).
 async function criarLinkInfinitePay(cfg, booking, origin) {
-  const descricao = booking.servico + (booking.pagamento === 'pix_sinal' ? ' — sinal de 50%' : ' — pagamento integral');
+  const descricao = booking.servico + (booking.pagamento === 'pix_sinal' ? ' — sinal de 50%' : booking.pagamento === 'cartao_integral' ? ' — cartão de crédito' : ' — pagamento integral');
   const payload = {
     handle: infiniteTagLimpa(cfg),
     items: [{ description: descricao, price: Math.round(money(booking.valorAgora) * 100), quantity: 1 }],
@@ -381,4 +388,4 @@ function originFromReq(req) {
   return host ? proto + '://' + host : 'https://agendamento-mirian-ramos.vercel.app';
 }
 
-module.exports = { kv, DEFAULT_CONFIG, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, cuiabaTodayStr, cuiabaDataExtenso, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking, valorRecebido, statusPagamento, dashboardData, infiniteTagLimpa, infiniteConfigurado, criarLinkInfinitePay, verificarPagamentoInfinitePay, marcarPagoInfinitePay, originFromReq };
+module.exports = { kv, DEFAULT_CONFIG, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, cuiabaTodayStr, cuiabaDataExtenso, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking, PAGAMENTO_LABEL, valorRecebido, statusPagamento, dashboardData, infiniteTagLimpa, infiniteConfigurado, criarLinkInfinitePay, verificarPagamentoInfinitePay, marcarPagoInfinitePay, originFromReq };

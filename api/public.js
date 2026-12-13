@@ -74,9 +74,14 @@ module.exports = async (req, res) => {
       const svc = await L.getService(String(b.servicoId || ''));
       if (!svc || !svc.ativo) return L.send(res, 400, { ok: false, error: 'Serviço inválido ou indisponível.' });
       if (cfg.festiveMode && b.pagamento === 'pagar_no_dia')
-        return L.send(res, 400, { ok: false, error: 'No modo festivo, a reserva é só com Pix (sinal de 50% ou valor integral).' });
-      if (!['pix_sinal', 'pix_integral', 'pagar_no_dia'].includes(b.pagamento))
+        return L.send(res, 400, { ok: false, error: 'No modo festivo, a reserva é com pagamento antecipado (Pix sinal de 50%, Pix integral ou cartão de crédito).' });
+      if (!['pix_sinal', 'pix_integral', 'cartao_integral', 'pagar_no_dia'].includes(b.pagamento))
         return L.send(res, 400, { ok: false, error: 'Forma de pagamento inválida.' });
+      // Cartão de crédito só existe com o pagamento automático ligado:
+      // sem InfinitePay configurada não há como cobrar, então recusa aqui
+      // no servidor também (a página nem mostra a opção nesse caso).
+      if (b.pagamento === 'cartao_integral' && !L.infiniteConfigurado(cfg))
+        return L.send(res, 400, { ok: false, error: 'Pagamento com cartão indisponível no momento. Escolha Pix ou pagar no dia.' });
       const nome = String(b.nome || '').trim();
       const whats = L.normPhone(b.whatsapp);
       const nasc = String(b.nascimento || '');
@@ -95,7 +100,8 @@ module.exports = async (req, res) => {
 
       // Preço SEMPRE do servidor — nunca do que veio do navegador.
       const preco = L.money(svc.preco);
-      const valorAgora = b.pagamento === 'pix_sinal' ? L.money(preco * 0.5) : b.pagamento === 'pix_integral' ? L.money(preco * 0.95) : 0;
+      // Cartão: preço cheio, SEM o desconto de 5% do Pix (o desconto é só do Pix).
+      const valorAgora = b.pagamento === 'pix_sinal' ? L.money(preco * 0.5) : b.pagamento === 'pix_integral' ? L.money(preco * 0.95) : b.pagamento === 'cartao_integral' ? preco : 0;
       const id = L.uid();
 
       // BLOQUEIO ATÔMICO: só uma reserva consegue gravar a chave do horário.
@@ -116,7 +122,7 @@ module.exports = async (req, res) => {
       // cartão. Se não estiver configurado ou a criação falhar, paymentUrl
       // vem vazio e a página usa o fluxo de sempre (chave Pix + WhatsApp).
       let paymentUrl = '';
-      if ((b.pagamento === 'pix_sinal' || b.pagamento === 'pix_integral') && L.infiniteConfigurado(cfg)) {
+      if ((b.pagamento === 'pix_sinal' || b.pagamento === 'pix_integral' || b.pagamento === 'cartao_integral') && L.infiniteConfigurado(cfg)) {
         try {
           paymentUrl = await L.criarLinkInfinitePay(cfg, booking, L.originFromReq(req));
           if (paymentUrl) { booking.paymentLink = paymentUrl; await L.saveBooking(booking); }

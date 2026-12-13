@@ -102,8 +102,8 @@ module.exports = async (req, res) => {
       const svc = await L.getService(String(body.servicoId || ''));
       if (!svc || !svc.ativo) return L.send(res, 400, { ok: false, error: 'Serviço inválido ou indisponível.' });
       if (cfg.festiveMode && body.pagamento === 'pagar_no_dia')
-        return L.send(res, 400, { ok: false, error: 'No modo festivo, a reserva é só com Pix (sinal de 50% ou valor integral).' });
-      if (!['pix_sinal', 'pix_integral', 'pagar_no_dia'].includes(body.pagamento))
+        return L.send(res, 400, { ok: false, error: 'No modo festivo, a reserva é com pagamento antecipado (Pix sinal de 50%, Pix integral ou cartão de crédito).' });
+      if (!['pix_sinal', 'pix_integral', 'cartao_integral', 'pagar_no_dia'].includes(body.pagamento))
         return L.send(res, 400, { ok: false, error: 'Forma de pagamento inválida.' });
       const nome = String(body.nome || '').trim();
       const whats = L.normPhone(body.whatsapp);
@@ -121,7 +121,7 @@ module.exports = async (req, res) => {
 
       // Preço SEMPRE do servidor — nunca do que veio do navegador.
       const preco = L.money(svc.preco);
-      const valorAgora = body.pagamento === 'pix_sinal' ? L.money(preco * 0.5) : body.pagamento === 'pix_integral' ? L.money(preco * 0.95) : 0;
+      const valorAgora = body.pagamento === 'pix_sinal' ? L.money(preco * 0.5) : body.pagamento === 'pix_integral' ? L.money(preco * 0.95) : body.pagamento === 'cartao_integral' ? preco : 0;
       const id = L.uid();
 
       // BLOQUEIO ATÔMICO: só uma reserva consegue gravar a chave do horário.
