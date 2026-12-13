@@ -15,6 +15,12 @@ const DEFAULT_CONFIG = {
   timePercent: 15, // % do valor bruto = "o tempo dela" (único número que ela define)
   festiveMode: false,
   pixKey: '', // ela preenche na admin; NUNCA escrever a chave aqui no código
+  // Pagamento automático (InfinitePay Checkout Integrado): ela cola a
+  // InfiniteTag e a chave de API nas Configurações da área dela. A chave
+  // fica só no servidor (KV) e NUNCA é devolvida para navegador nenhum —
+  // nem para a página pública, nem para a admin (lá só aparece "salva").
+  infiniteTag: '',
+  infiniteApiKey: '',
 };
 
 const SERVICES_SEED = [
@@ -39,6 +45,18 @@ const monthKey = (iso) => String(iso).slice(0, 7);
 const normName = (s) => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
 const normPhone = (s) => String(s || '').replace(/\D/g, '').replace(/^55(?=\d{10,11}$)/, '');
 const parseDate = (iso) => { const p = String(iso).split('-'); return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])); };
+// "Hoje" no fuso da Mirian (America/Cuiaba), não no fuso do servidor da
+// Vercel (UTC): à noite em Lucas do Rio Verde já é o dia seguinte em UTC,
+// e o dashboard mostraria a agenda do dia errado.
+function cuiabaTodayStr(agora) {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Cuiaba', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(agora || new Date());
+  const p = {}; parts.forEach((x) => { p[x.type] = x.value; });
+  return p.year + '-' + p.month + '-' + p.day;
+}
+function cuiabaDataExtenso(agora) {
+  const s = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Cuiaba', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(agora || new Date());
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
 function send(res, status, obj) { res.status(status).json(obj); }
 function readBody(req) { return req.body && typeof req.body === 'object' ? req.body : {}; }
 
@@ -215,4 +233,152 @@ async function notifyBooking(booking) {
   });
 }
 
-module.exports = { kv, DEFAULT_CONFIG, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking };
+// ---- Dashboard (tela inicial da área da Mirian) ----
+// Faturamento = o que já foi RECEBIDO de verdade, pelo estado do
+// pagamento guardado na reserva (não é o valor cheio agendado — esse é o
+// "bruto" da aba Finanças):
+//   sinal pago        -> conta o valor do sinal (valorAgora)
+//   integral pago     -> conta o valor com desconto (valorAgora)
+//   pagar no dia pago -> conta o preço cheio (preco)
+//   não pago/cancelado -> conta 0
+// O valor entra no dia/mês do ATENDIMENTO (b.data), igual à aba Finanças.
+function valorRecebido(b) {
+  if (!b || b.cancelado || !b.pago) return 0;
+  return money(b.pagamento === 'pagar_no_dia' ? b.preco : b.valorAgora);
+}
+function statusPagamento(b) {
+  if (b.pago) return b.pagamento === 'pix_sinal' ? 'Sinal pago' : 'Pago';
+  return b.pagamento === 'pagar_no_dia' ? 'Pagar no dia' : 'Pendente';
+}
+async function dashboardData(agora) {
+  const hoje = cuiabaTodayStr(agora);
+  const mesAtual = monthKey(hoje);
+  const bookings = (await listBookings()).filter((b) => !b.cancelado);
+  const clientes = new Set(bookings.map((b) => normName(b.nome) + '|' + b.nascimento + '|' + normPhone(b.whatsapp)));
+  const doDia = bookings.filter((b) => b.data === hoje).sort((a, b) => a.hora.localeCompare(b.hora));
+  // Últimos 6 meses (incluindo o atual), do mais antigo para o mais novo.
+  const meses = [];
+  const [ano, mes] = hoje.split('-').map(Number);
+  const nomesMes = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(ano, mes - 1 - i, 1);
+    const chave = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+    meses.push({ mes: chave, rotulo: nomesMes[d.getMonth()], valor: 0 });
+  }
+  let faturamentoHoje = 0, faturamentoMes = 0;
+  for (const b of bookings) {
+    const recebido = valorRecebido(b);
+    if (!recebido) continue;
+    if (b.data === hoje) faturamentoHoje += recebido;
+    if (monthKey(b.data) === mesAtual) faturamentoMes += recebido;
+    const slot = meses.find((m) => m.mes === monthKey(b.data));
+    if (slot) slot.valor = money(slot.valor + recebido);
+  }
+  return {
+    ok: true,
+    hoje,
+    dataExtenso: cuiabaDataExtenso(agora),
+    totalClientes: clientes.size,
+    agendamentosHoje: doDia.length,
+    faturamentoHoje: money(faturamentoHoje),
+    faturamentoMes: money(faturamentoMes),
+    ultimos6Meses: meses,
+    agendaHoje: doDia.map((b) => ({ id: b.id, hora: b.hora, nome: b.nome, servico: b.servico, pagamento: b.pagamento, statusPagamento: statusPagamento(b), pago: !!b.pago })),
+  };
+}
+
+// ---- Pagamento automático: InfinitePay Checkout Integrado ----
+// Documentação oficial: https://www.infinitepay.io/checkout-documentacao
+// - Criar link: POST https://api.checkout.infinitepay.io/links
+//   { handle, items: [{description, price (centavos), quantity}],
+//     order_nsu, redirect_url, webhook_url, customer, options }
+//   A chave de API vai no header X-Api-Key (só no servidor) e libera as
+//   options (single_payment = o link aceita um pagamento só).
+// - Confirmar: POST https://api.checkout.infinitepay.io/payment_check
+//   { handle, order_nsu, transaction_nsu, slug }
+//   -> { success, paid, amount, paid_amount, installments, capture_method }
+// - O webhook NÃO tem assinatura: o aviso sozinho não prova nada. Só
+//   marcamos pago depois que o payment_check responder paid: true.
+const INFINITE_API = 'https://api.checkout.infinitepay.io';
+function infiniteTagLimpa(cfg) { return String((cfg && cfg.infiniteTag) || '').trim().replace(/^\$/, '').replace(/\s+/g, ''); }
+function infiniteConfigurado(cfg) { return !!(infiniteTagLimpa(cfg) && String((cfg && cfg.infiniteApiKey) || '').trim()); }
+async function infinitePost(cfg, caminho, payload) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const r = await fetch(INFINITE_API + caminho, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Api-Key': String(cfg.infiniteApiKey || '').trim() },
+      body: JSON.stringify(payload),
+      signal: ctrl.signal,
+    });
+    const data = await r.json().catch(() => null);
+    return { status: r.status, data };
+  } finally { clearTimeout(timer); }
+}
+// Cria o link de pagamento da reserva. O valor enviado é EXATAMENTE o que
+// a cliente deve pagar agora (sinal = 50% do preço cheio, sem desconto;
+// integral = preço já com os 5% de desconto) — nenhum desconto extra é
+// aplicado na InfinitePay. Devolve a URL, ou '' se algo falhar (aí o
+// fluxo volta para a chave Pix + comprovante no WhatsApp, como antes).
+async function criarLinkInfinitePay(cfg, booking, origin) {
+  const descricao = booking.servico + (booking.pagamento === 'pix_sinal' ? ' — sinal de 50%' : ' — pagamento integral');
+  const payload = {
+    handle: infiniteTagLimpa(cfg),
+    items: [{ description: descricao, price: Math.round(money(booking.valorAgora) * 100), quantity: 1 }],
+    order_nsu: booking.id,
+    redirect_url: origin + '/?pagamento=retorno&reserva=' + encodeURIComponent(booking.id),
+    webhook_url: origin + '/api/infinitepay-webhook',
+    customer: { name: booking.nome, phone_number: '55' + normPhone(booking.whatsapp) },
+    options: { single_payment: true, require_delivery_address: false },
+  };
+  const { status, data } = await infinitePost(cfg, '/links', payload);
+  if (status < 200 || status >= 300 || !data) return '';
+  return data.url || data.link || data.checkout_url || '';
+}
+// Pergunta à InfinitePay se o pagamento foi aprovado de verdade.
+// paid_amount pode ser maior que amount (parcelado com taxa repassada),
+// por isso NÃO exigimos os dois iguais; conferimos o amount (valor
+// original da cobrança, em centavos) contra o valor esperado da reserva.
+async function verificarPagamentoInfinitePay(cfg, booking, transactionNsu, slug) {
+  const { status, data } = await infinitePost(cfg, '/payment_check', {
+    handle: infiniteTagLimpa(cfg),
+    order_nsu: booking.id,
+    transaction_nsu: String(transactionNsu || ''),
+    slug: String(slug || ''),
+  });
+  if (status < 200 || status >= 300 || !data) return { confirmado: false, erro: true };
+  const esperadoCentavos = Math.round(money(booking.valorAgora) * 100);
+  const amountOk = data.amount === undefined || data.amount === null || Number(data.amount) === esperadoCentavos;
+  return { confirmado: !!(data.success && data.paid && amountOk), erro: false, dados: data };
+}
+// Marca a reserva como paga (idempotente: webhook repetido não muda nada
+// nem avisa a Mirian duas vezes). Devolve true só na primeira confirmação.
+async function marcarPagoInfinitePay(booking, info) {
+  if (booking.pago && booking.pagoVia === 'infinitepay') return false;
+  booking.pago = true;
+  booking.pagoVia = 'infinitepay';
+  booking.pagoEm = new Date().toISOString();
+  if (info) {
+    if (info.capture_method) booking.captureMethod = info.capture_method;
+    if (info.transaction_nsu) booking.transactionNsu = String(info.transaction_nsu);
+    if (info.invoice_slug || info.slug) booking.invoiceSlug = String(info.invoice_slug || info.slug);
+  }
+  await saveBooking(booking);
+  try {
+    const data = String(booking.data || '').split('-').reverse().join('/');
+    await Promise.race([sendPushToAll({
+      title: 'Pagamento confirmado — Mirian Ramos',
+      body: `${booking.nome} — ${booking.servico} — ${data} às ${booking.hora} — ${booking.pagamento === 'pix_sinal' ? 'sinal pago' : 'pago'}`,
+      data: { url: '/admin' },
+    }), new Promise((r) => setTimeout(r, 2500))]);
+  } catch (e) {}
+  return true;
+}
+function originFromReq(req) {
+  const host = (req.headers && (req.headers['x-forwarded-host'] || req.headers.host)) || '';
+  const proto = (req.headers && req.headers['x-forwarded-proto']) || 'https';
+  return host ? proto + '://' + host : 'https://agendamento-mirian-ramos.vercel.app';
+}
+
+module.exports = { kv, DEFAULT_CONFIG, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, cuiabaTodayStr, cuiabaDataExtenso, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking, valorRecebido, statusPagamento, dashboardData, infiniteTagLimpa, infiniteConfigurado, criarLinkInfinitePay, verificarPagamentoInfinitePay, marcarPagoInfinitePay, originFromReq };

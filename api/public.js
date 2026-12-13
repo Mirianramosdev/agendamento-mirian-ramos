@@ -5,8 +5,20 @@
 // GET  ?action=availability&month=2027-01 -> dias do mês com os horários livres
 //        (dias bloqueados pela Mirian voltam sem horários e na lista `blocked`)
 // GET  ?action=photos         -> foto de cada procedimento (só as que a Mirian enviou)
+// GET  ?action=payment-status&bookingId=..&transaction_nsu=..&slug=..
+//        -> a cliente voltou da página de pagamento da InfinitePay e a
+//           página pergunta se o pagamento já confirmou (sem dados
+//           pessoais na resposta; se ainda não confirmou e vierem os
+//           códigos da InfinitePay, confere direto com ela)
 // POST ?action=book           -> cria a reserva COM BLOQUEIO ATÔMICO DO HORÁRIO
 // A chave Pix também é devolvida na resposta do book, depois da reserva criada.
+// Pagamento automático (InfinitePay): se a Mirian cadastrou InfiniteTag +
+// chave de API na área dela, a resposta do book traz paymentUrl e a cliente
+// paga na página segura da InfinitePay (Pix ou cartão), com confirmação
+// automática. A InfiniteTag e a chave NUNCA aparecem aqui — a página
+// pública só recebe o sim/não de "pagamentoAutomatico". Sem configuração
+// (ou se a criação do link falhar), vale o fluxo de sempre: chave Pix +
+// comprovante no WhatsApp.
 const L = require('./_lib');
 
 module.exports = async (req, res) => {
@@ -16,7 +28,7 @@ module.exports = async (req, res) => {
 
     if (req.method === 'GET' && action === 'config') {
       const services = (await L.listServices()).filter((s) => s.ativo);
-      return L.send(res, 200, { ok: true, startDate: cfg.startDate, whatsapp: cfg.whatsapp, whatsappDisplay: cfg.whatsappDisplay, address: cfg.address, festiveMode: !!cfg.festiveMode, pixKey: cfg.pixKey || '', services });
+      return L.send(res, 200, { ok: true, startDate: cfg.startDate, whatsapp: cfg.whatsapp, whatsappDisplay: cfg.whatsappDisplay, address: cfg.address, festiveMode: !!cfg.festiveMode, pixKey: cfg.pixKey || '', pagamentoAutomatico: L.infiniteConfigurado(cfg), services });
     }
 
     if (req.method === 'GET' && action === 'photos') {
@@ -40,6 +52,21 @@ module.exports = async (req, res) => {
         days[iso] = free; // vazio = dia Esgotado
       }
       return L.send(res, 200, { ok: true, month, startDate: cfg.startDate, days, blocked });
+    }
+
+    if (req.method === 'GET' && action === 'payment-status') {
+      const booking = await L.getBooking(String(req.query.bookingId || ''));
+      if (!booking || booking.cancelado) return L.send(res, 404, { ok: false, error: 'Reserva não encontrada.' });
+      // Se o webhook ainda não chegou, mas a cliente voltou da InfinitePay
+      // com os códigos da transação, confere direto com a InfinitePay.
+      if (!booking.pago && req.query.transaction_nsu && req.query.slug && L.infiniteConfigurado(cfg)) {
+        try {
+          const check = await L.verificarPagamentoInfinitePay(cfg, booking, req.query.transaction_nsu, req.query.slug);
+          if (check.confirmado) await L.marcarPagoInfinitePay(booking, { ...check.dados, transaction_nsu: req.query.transaction_nsu, invoice_slug: req.query.slug });
+        } catch (e) {}
+      }
+      // Resposta enxuta, sem nome/telefone/nascimento da cliente.
+      return L.send(res, 200, { ok: true, pago: !!booking.pago, pagamento: booking.pagamento, servico: booking.servico, data: booking.data, hora: booking.hora, preco: booking.preco, valorAgora: booking.valorAgora, whatsapp: cfg.whatsapp });
     }
 
     if (req.method === 'POST' && action === 'book') {
@@ -84,7 +111,18 @@ module.exports = async (req, res) => {
       // 2,5 s: se falhar ou demorar, a reserva já está salva e a resposta
       // não espera — o agendamento nunca falha por causa da notificação.
       try { await Promise.race([L.notifyBooking(booking), new Promise((r) => setTimeout(r, 2500))]); } catch (e) {}
-      return L.send(res, 200, { ok: true, bookingId: id, servico: svc.nome, preco, valorAgora, pagamento: b.pagamento, pixKey: cfg.pixKey || '', calendarOk, whatsapp: cfg.whatsapp });
+      // Pagamento automático (InfinitePay): cria o link de pagamento do
+      // sinal/integral e devolve a URL para a cliente pagar no Pix ou no
+      // cartão. Se não estiver configurado ou a criação falhar, paymentUrl
+      // vem vazio e a página usa o fluxo de sempre (chave Pix + WhatsApp).
+      let paymentUrl = '';
+      if ((b.pagamento === 'pix_sinal' || b.pagamento === 'pix_integral') && L.infiniteConfigurado(cfg)) {
+        try {
+          paymentUrl = await L.criarLinkInfinitePay(cfg, booking, L.originFromReq(req));
+          if (paymentUrl) { booking.paymentLink = paymentUrl; await L.saveBooking(booking); }
+        } catch (e) { paymentUrl = ''; }
+      }
+      return L.send(res, 200, { ok: true, bookingId: id, servico: svc.nome, preco, valorAgora, pagamento: b.pagamento, pixKey: cfg.pixKey || '', paymentUrl, calendarOk, whatsapp: cfg.whatsapp });
     }
 
     return L.send(res, 404, { ok: false, error: 'Ação desconhecida.' });

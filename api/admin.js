@@ -1,12 +1,12 @@
 // api/admin.js — API privada da Mirian (tudo exige token de sessão, menos
 // status / criar-senha-no-primeiro-acesso / login).
 // POST { action, token?, ... }
-// Ações: status, create-password, login, logout, bookings, blocked-dates,
-// block-date, unblock-date, mark-paid,
+// Ações: status, create-password, login, logout, dashboard, bookings,
+// blocked-dates, block-date, unblock-date, mark-paid,
 // cancel-booking, delete-booking, delete-client, retry-calendar, admin-book,
 // clients, report, finance, add-expense, expenses, stock, stock-save, stock-delete,
-// report, finance, add-expense, expenses, stock, stock-save, stock-delete,
-// services, service-save, get-config, set-config, upload-photo
+// services, service-save, get-config, set-config, set-infinitepay,
+// remove-infinitepay-key, upload-photo
 // GET ?action=status -> { hasPassword }
 const L = require('./_lib');
 const { put } = require('@vercel/blob');
@@ -85,6 +85,9 @@ module.exports = async (req, res) => {
     if (!(await L.adminAutenticado(token))) return L.send(res, 401, { ok: false, error: 'Sessão expirada. Entre de novo.' });
     const cfg = await L.getConfig();
 
+    // Dashboard: tela inicial da área dela (resumo do dia e do mês,
+    // faturamento recebido dos últimos 6 meses e a agenda de hoje).
+    if (action === 'dashboard') return L.send(res, 200, await L.dashboardData());
     if (action === 'bookings') {
       let list = await L.listBookings();
       if (body.month) list = list.filter((b) => L.monthKey(b.data) === body.month);
@@ -225,12 +228,35 @@ module.exports = async (req, res) => {
       } else list.push({ id: L.uid(), nome: body.service.nome, preco: L.money(body.service.preco), ehManutencao: !!body.service.ehManutencao, ativo: true });
       await L.kv.set('services', list); return L.send(res, 200, { ok: true });
     }
-    if (action === 'get-config') return L.send(res, 200, { ok: true, config: cfg });
+    if (action === 'get-config') {
+      // A chave de API da InfinitePay NUNCA volta para o navegador, nem
+      // para a própria Mirian: a tela só sabe se existe uma chave salva.
+      const { infiniteApiKey, ...configSegura } = cfg;
+      return L.send(res, 200, { ok: true, config: { ...configSegura, infiniteApiKeySalva: !!String(infiniteApiKey || '').trim(), infiniteApiKeyMascarada: infiniteApiKey ? '••••••••' : '' } });
+    }
     if (action === 'set-config') {
-      const allowed = ['startDate', 'whatsapp', 'whatsappDisplay', 'address', 'calendarId', 'timePercent', 'festiveMode', 'pixKey'];
+      // infiniteApiKey NÃO entra aqui de propósito: ela só é salva pela
+      // ação set-infinitepay, que trata o campo vazio como "manter a atual".
+      const allowed = ['startDate', 'whatsapp', 'whatsappDisplay', 'address', 'calendarId', 'timePercent', 'festiveMode', 'pixKey', 'infiniteTag'];
       if (!allowed.includes(body.key)) return L.send(res, 400, { ok: false, error: 'Configuração não permitida.' });
       if (body.key === 'startDate' && !/^\d{4}-\d{2}-\d{2}$/.test(String(body.value))) return L.send(res, 400, { ok: false, error: 'Data inválida (AAAA-MM-DD).' });
       await L.setConfig(body.key, body.value); return L.send(res, 200, { ok: true });
+    }
+    // Pagamento automático (InfinitePay): ela cola a InfiniteTag e a chave
+    // de API aqui, dentro da área com senha. Campo da chave vazio = manter
+    // a chave já salva (para ela poder trocar só a InfiniteTag).
+    if (action === 'set-infinitepay') {
+      const tag = String(body.infiniteTag || '').trim().replace(/^\$/, '').replace(/\s+/g, '');
+      const chave = String(body.infiniteApiKey || '').trim();
+      if (chave && !chave.startsWith('inchk_')) return L.send(res, 400, { ok: false, error: 'Essa chave não parece ser da InfinitePay (ela começa com inchk_). Confira e cole de novo.' });
+      await L.setConfig('infiniteTag', tag);
+      if (chave) await L.setConfig('infiniteApiKey', chave);
+      const atual = await L.getConfig();
+      return L.send(res, 200, { ok: true, infiniteTag: tag, infiniteApiKeySalva: !!String(atual.infiniteApiKey || '').trim(), pagamentoAutomatico: L.infiniteConfigurado(atual) });
+    }
+    if (action === 'remove-infinitepay-key') {
+      await L.setConfig('infiniteApiKey', '');
+      return L.send(res, 200, { ok: true, infiniteApiKeySalva: false, pagamentoAutomatico: false });
     }
     if (action === 'upload-photo') {
       // body: { servicoId, fileName, contentType, base64 } — foto do trabalho dela
