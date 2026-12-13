@@ -197,8 +197,14 @@ https://www.infinitepay.io/checkout-documentacao):
    webhook não tem assinatura, o site **confere direto com a InfinitePay**
    (`payment_check`) antes de marcar a reserva como paga — aviso falso
    não marca nada.
-3. Se a cliente voltar ao site antes do aviso chegar, a tela de espera
-   pergunta ao servidor de 2 em 2 segundos e confirma do mesmo jeito.
+3. Na página da cliente, com método pré-pago selecionado, o botão final
+   diz **"Confirmar e pagar"** e leva direto ao checkout seguro da
+   InfinitePay, sem tela intermediária. Se a cliente voltar ao site
+   antes do aviso chegar, a tela de espera pergunta ao servidor (2 em
+   2 segundos no começo, depois mais devagar) e confirma do mesmo
+   jeito. Na área da Mirian, dashboard e agendamentos se atualizam
+   sozinhos a cada 30 segundos — ela nunca marca pago na mão para
+   pagamento feito pelo checkout.
 
 **Segurança dos dados do cartão:** número, validade e CVV do cartão
 **nunca** passam pelo site da Mirian — não existe campo de cartão em
