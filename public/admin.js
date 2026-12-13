@@ -192,6 +192,12 @@ async function setupNovoAgendamento() {
     const opt = $('novo-pag').querySelector('option[value="pagar_no_dia"]');
     if (opt) opt.remove();
   }
+  // Cartão de crédito no agendamento manual só com o pagamento
+  // automático ligado (mesma regra da página da cliente).
+  if (rc.ok && !(rc.config.infiniteTag && rc.config.infiniteApiKeySalva)) {
+    const opt = $('novo-pag').querySelector('option[value="cartao_integral"]');
+    if (opt) opt.remove();
+  }
   // Horários conforme o dia da semana escolhido.
   $('novo-data').onchange = () => {
     const v = $('novo-data').value;
@@ -419,7 +425,7 @@ const fmtWhatsBR = (w) => {
   if (x.length === 10) return '(' + x.slice(0, 2) + ') ' + x.slice(2, 6) + '-' + x.slice(6);
   return String(w || '');
 };
-const PAG_LABEL = { pix_sinal: 'Sinal 50%', pix_integral: 'Pix integral', pagar_no_dia: 'Pagar no dia' };
+const PAG_LABEL = { pix_sinal: 'Sinal 50%', pix_integral: 'Pix integral', cartao_integral: 'Cartão de crédito', pagar_no_dia: 'Pagar no dia' };
 // Muda o mês da agenda (‹ ›) e recarrega a lista daquele mês.
 function mudarMesAgenda(delta) {
   const v = $('mes-agenda').value || monthNow();

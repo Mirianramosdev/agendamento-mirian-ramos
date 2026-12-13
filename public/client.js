@@ -13,10 +13,11 @@ const fmtWhatsBR = (w) => {
   return String(w || '');
 };
 // Texto legível do pagamento, com valores — nunca o código cru
-// (pix_sinal, pix_integral, pagar_no_dia) que aparecia na mensagem.
+// (pix_sinal, pix_integral, cartao_integral, pagar_no_dia) na mensagem.
 const pagTexto = (pagamento, valorAgora, preco) => {
   if (pagamento === 'pix_sinal') return 'Pix — sinal de 50% — ' + BRL(valorAgora) + ' agora (restante ' + BRL(Number(preco) - Number(valorAgora)) + ' no dia)';
   if (pagamento === 'pix_integral') return 'Pix integral — ' + BRL(valorAgora) + ' (total ' + BRL(preco) + ')';
+  if (pagamento === 'cartao_integral') return 'Cartão de crédito — ' + BRL(valorAgora) + ' (valor cheio, sem desconto)';
   if (pagamento === 'pagar_no_dia') return 'Pagar no dia — ' + BRL(preco);
   return 'Pagamento a combinar';
 };
@@ -49,6 +50,10 @@ function loadProgress() {
     const p = JSON.parse(localStorage.getItem(PROGRESS_KEY) || 'null');
     if (!p || !p.servico) return;
     state = { servico: p.servico, data: p.data || '', hora: p.hora || '', pagamento: p.pagamento || '', pixChoice: p.pixChoice || '' };
+    // Progresso salvo com cartão, mas pagamento automático desligado
+    // agora: limpa a escolha para ela não confirmar um método que o
+    // servidor recusaria.
+    if (state.pagamento === 'cartao_integral' && !(CFG && CFG.pagamentoAutomatico)) state.pagamento = '';
     $('nome').value = p.nome || ''; $('whats').value = p.whats || ''; $('nasc').value = p.nasc || '';
     $('aviso-progresso').classList.remove('hidden');
   } catch (e) {}
@@ -104,7 +109,7 @@ async function tratarRetornoPagamento() {
   $('fim-titulo').textContent = 'Confirmando seu pagamento…';
   $('pag-status').innerHTML = '<p>Estamos confirmando o seu pagamento. Aguarde alguns segundos, sem fechar esta página. 💛</p>';
   if (pendente && pendente.bookingId === bookingId) {
-    $('fim-texto').innerHTML = `<b>${escHtml(pendente.servico)}</b> — ${pendente.data.split('-').reverse().join('/')} às ${pendente.hora}<br>Valor: ${BRL(pendente.preco)} &bull; Pagamento: ${pendente.pagamento === 'pix_sinal' ? 'Sinal 50% — ' + BRL(pendente.valorAgora) : 'Integral — ' + BRL(pendente.valorAgora)}`;
+    $('fim-texto').innerHTML = `<b>${escHtml(pendente.servico)}</b> — ${pendente.data.split('-').reverse().join('/')} às ${pendente.hora}<br>Valor: ${BRL(pendente.preco)} &bull; Pagamento: ${pendente.pagamento === 'pix_sinal' ? 'Sinal 50% — ' + BRL(pendente.valorAgora) : pendente.pagamento === 'cartao_integral' ? 'Cartão de crédito — ' + BRL(pendente.valorAgora) : 'Integral — ' + BRL(pendente.valorAgora)}`;
     const pagTxt = pagTexto(pendente.pagamento, pendente.valorAgora, pendente.preco);
     const dataBR = pendente.data.split('-').reverse().join('/');
     $('btn-whats').href = 'https://wa.me/' + CFG.whatsapp + '?text=' + encodeURIComponent(msgConfirmacao('Olá, Mirian!', pendente.nome, pendente.servico, dataBR, pendente.hora, pagTxt, pendente.whatsappCliente));
@@ -196,6 +201,12 @@ function renderPayment() {
     { id: 'pix_sinal', label: p ? `Pix — sinal de 50%: ${BRL(p * 0.5)} agora, resto no dia` : 'Pix — sinal de 50% para reservar (resto no dia)' },
     { id: 'pix_integral', label: p ? `Pix integral: ${BRL(p)} → ${BRL(p * 0.95)} (5% de desconto)` : 'Pix integral com 5% de desconto' },
   ];
+  // Cartão de crédito só aparece com o pagamento automático ligado:
+  // é ele que cobra na página segura da InfinitePay (à vista ou
+  // parcelado, valor cheio sem o desconto do Pix). Sem integração,
+  // a opção nem aparece para a cliente não escolher o que não dá
+  // para pagar. No modo festivo ela continua, porque é antecipado.
+  if (CFG.pagamentoAutomatico) opcoes.push({ id: 'cartao_integral', label: p ? `Cartão de crédito: ${BRL(p)} (à vista ou parcelado)` : 'Cartão de crédito (à vista ou parcelado)' });
   if (!CFG.festiveMode) opcoes.push({ id: 'pagar_no_dia', label: 'Pagar no dia do procedimento (nada agora)' });
   opcoes.forEach((o) => {
     const b = document.createElement('button');
@@ -211,6 +222,14 @@ function renderPayment() {
   });
   const detalhe = $('pag-detalhe');
   if (!p) { detalhe.innerHTML = '<p class="pay-hint">Escolha o procedimento acima para ativar o pagamento e ver os valores.</p>'; return; }
+  if (state.pagamento === 'cartao_integral') {
+    // Sem campo de cartão aqui, nunca: número, validade e CVV a cliente
+    // digita só na página segura da InfinitePay, depois de confirmar.
+    detalhe.innerHTML = `<p>Valor no cartão: <b>${BRL(p)}</b> (valor cheio — o desconto de 5% é só no Pix).</p>`
+      + `<div class="pix-detalhe"><p>Valor a pagar agora: <b>${BRL(p)}</b></p>`
+      + '<p>Ao confirmar o agendamento, você vai para a <b>página segura de pagamento</b> e paga no cartão de crédito, à vista ou parcelado. Os dados do cartão são digitados só lá, nunca neste site. A confirmação é automática. 💛</p></div>';
+    return;
+  }
   if (state.pagamento === 'pix_integral' || state.pagamento === 'pix_sinal') {
     const valorAgora = state.pagamento === 'pix_sinal' ? p * 0.5 : p * 0.95;
     const base = state.pagamento === 'pix_integral'
@@ -272,7 +291,7 @@ function missingItems() {
 function renderResumo() {
   const faltam = missingItems();
   const item = (ok, label, valor) => `<li class="${ok ? 'done' : 'missing'}">${ok ? '✓' : '○'} ${label}${valor ? ': <b>' + valor + '</b>' : ''}</li>`;
-  $('resumo').innerHTML = (state.servico ? `<b>${state.servico.nome}</b> — ${BRL(state.servico.preco)}<br>Dia: ${state.data ? state.data.split('-').reverse().join('/') : '—'} às ${state.hora || '—'}<br>Pagamento: ${state.pagamento === 'pix_sinal' ? 'Pix — sinal de 50%' : state.pagamento === 'pix_integral' ? 'Pix integral (5% de desconto)' : state.pagamento === 'pagar_no_dia' ? 'Pagar no dia' : '—'}` : 'Escolha o procedimento, o dia e o horário.')
+  $('resumo').innerHTML = (state.servico ? `<b>${state.servico.nome}</b> — ${BRL(state.servico.preco)}<br>Dia: ${state.data ? state.data.split('-').reverse().join('/') : '—'} às ${state.hora || '—'}<br>Pagamento: ${state.pagamento === 'pix_sinal' ? 'Pix — sinal de 50%' : state.pagamento === 'pix_integral' ? 'Pix integral (5% de desconto)' : state.pagamento === 'cartao_integral' ? 'Cartão de crédito (à vista ou parcelado)' : state.pagamento === 'pagar_no_dia' ? 'Pagar no dia' : '—'}` : 'Escolha o procedimento, o dia e o horário.')
     + `<ul class="check">${item(!!state.servico, 'Procedimento', state.servico ? state.servico.nome : '')}${item(!!state.data, 'Dia', state.data ? state.data.split('-').reverse().join('/') : '')}${item(!!state.hora, 'Horário', state.hora)}${item(!!$('nome').value.trim(), 'Nome completo')}${item(!!$('whats').value.trim(), 'WhatsApp')}${item(!!$('nasc').value, 'Data de nascimento')}${item(!!state.pagamento, 'Pagamento')}${item($('lgpd').checked, 'Autorização de uso dos dados')}</ul>`
     + (faltam.length ? `<p class="check-falta">Ainda falta: ${faltam.join(', ')}.</p>` : '<p class="check-ok">Tudo pronto — toque em Confirmar agendamento.</p>');
   // O botão fica sempre clicável: se faltar algo, o toque mostra
@@ -296,7 +315,7 @@ async function confirmar() {
   window.__booking = r;
   localStorage.removeItem(PROGRESS_KEY);
   $('fim').classList.remove('hidden');
-  $('fim-texto').innerHTML = `<b>${r.servico}</b> — ${state.data.split('-').reverse().join('/')} às ${state.hora}<br>Valor: ${BRL(r.preco)} &bull; Pagamento: ${r.pagamento === 'pix_sinal' ? 'Sinal 50% Pix ' + BRL(r.valorAgora) : r.pagamento === 'pix_integral' ? 'Pix integral ' + BRL(r.valorAgora) : 'Pagar no dia'}`;
+  $('fim-texto').innerHTML = `<b>${r.servico}</b> — ${state.data.split('-').reverse().join('/')} às ${state.hora}<br>Valor: ${BRL(r.preco)} &bull; Pagamento: ${r.pagamento === 'pix_sinal' ? 'Sinal 50% Pix ' + BRL(r.valorAgora) : r.pagamento === 'pix_integral' ? 'Pix integral ' + BRL(r.valorAgora) : r.pagamento === 'cartao_integral' ? 'Cartão de crédito ' + BRL(r.valorAgora) : 'Pagar no dia'}`;
   const nomeCli = $('nome').value.trim();
   const dataBR = state.data.split('-').reverse().join('/');
   const pagTxt = pagTexto(r.pagamento, r.valorAgora, r.preco);
@@ -318,13 +337,19 @@ async function confirmar() {
       }));
     } catch (e) {}
     $('fim-titulo').textContent = 'Horário reservado! Falta só o pagamento';
-    $('pag-status').innerHTML = '<p>Você vai para a <b>página segura de pagamento</b> para pagar ' + BRL(r.valorAgora) + ' no Pix ou no cartão. Assim que o pagamento cair, a confirmação é automática. 💛</p>';
+    $('pag-status').innerHTML = '<p>Você vai para a <b>página segura de pagamento</b> para pagar ' + BRL(r.valorAgora) + (r.pagamento === 'cartao_integral' ? ' no cartão de crédito, à vista ou parcelado' : ' no Pix ou no cartão') + '. Assim que o pagamento cair, a confirmação é automática. 💛</p>';
     const btnPagar = $('btn-pagar');
     btnPagar.href = r.paymentUrl;
     btnPagar.classList.remove('hidden');
     window.scrollTo({ top: $('fim').offsetTop - 20, behavior: 'smooth' });
     setTimeout(() => { location.href = r.paymentUrl; }, 2500);
     return;
+  }
+  if (r.pagamento === 'cartao_integral' && !r.paymentUrl) {
+    // Link de pagamento falhou na hora: o horário está reservado, mas o
+    // cartão não foi cobrado. A cliente combina com a Mirian no WhatsApp
+    // (nunca digita cartão aqui).
+    $('pag-status').innerHTML = '<p>Seu horário está reservado, mas não conseguimos abrir a página de pagamento agora. <b>Chame a Mirian no WhatsApp</b> para combinar o pagamento no cartão. 💛</p>';
   }
   if (r.pagamento && r.pagamento.startsWith('pix')) {
     $('pix-texto').innerHTML = `Valor a pagar agora: <b>${BRL(r.valorAgora)}</b><br>Chave Pix: <b>${r.pixKey || 'a confirmar com a Mirian'}</b>`;
@@ -342,7 +367,8 @@ function baixarConfirmacao() {
   // ela envia no WhatsApp, como sempre.
   const r = window.__booking; if (!r) return;
   const pag = r.pagamento === 'pix_sinal' ? 'Sinal 50% Pix — ' + BRL(r.valorAgora) + ' pago agora, resto no dia'
-    : r.pagamento === 'pix_integral' ? 'Pix integral — ' + BRL(r.valorAgora) + ' (5% de desconto)' : 'Pagar no dia do procedimento';
+    : r.pagamento === 'pix_integral' ? 'Pix integral — ' + BRL(r.valorAgora) + ' (5% de desconto)'
+    : r.pagamento === 'cartao_integral' ? 'Cartão de crédito — ' + BRL(r.valorAgora) + ' (valor cheio, sem desconto)' : 'Pagar no dia do procedimento';
   const texto = ['CONFIRMAÇÃO DE AGENDAMENTO — MIRIAN RAMOS NAIL DESIGN', '',
     'Cliente: ' + $('nome').value.trim(), 'WhatsApp: ' + $('whats').value.trim(),
     'Procedimento: ' + r.servico, 'Data: ' + state.data.split('-').reverse().join('/') + ' às ' + state.hora,
