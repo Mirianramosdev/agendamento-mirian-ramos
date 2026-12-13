@@ -217,6 +217,18 @@ desliga o pagamento automático.
 quebra**: o site volta sozinho para o fluxo de sempre (chave Pix +
 comprovante no WhatsApp). O "pagar no dia" nunca muda.
 
+Diagnóstico (2026-12-13): se a criação do link falhar, o servidor tenta
+de novo simplificando o pedido (só a chave, depois só a InfiniteTag) e,
+se mesmo assim não der, guarda o último erro (status + mensagem da
+InfinitePay, sem a chave) e mostra em Configurações → "Pagamento
+automático (InfinitePay)" → "Último erro ao criar link de pagamento".
+O botão **Testar conexão** nessa mesma seção cria um link real de
+R$ 1,00 (sem agendamento e sem precisar pagar) e mostra na hora se a
+InfiniteTag e a chave estão certas. Causas mais comuns de recusa segundo
+a documentação oficial: chave e InfiniteTag de contas diferentes (403)
+e Checkout Integrado não habilitado na conta da InfiniteTag
+(`external_checkout_not_enabled`).
+
 Para ligar (uma vez só):
 
 1. No app InfinitePay: Vendas → Checkout → Configurações → ligar
