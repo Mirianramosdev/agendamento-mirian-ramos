@@ -14,6 +14,9 @@ e agenda, e a Mirian vê tudo na área privada dela.
   hora. Quando acabam os horários do dia, o dia aparece como **Esgotado**.
   A verificação é feita no servidor (API), não só no navegador — duas
   clientes clicando ao mesmo tempo não pegam o mesmo horário.
+- **Dias bloqueados pela Mirian**: na área privada, aba "Dias bloqueados",
+  ela marca um dia em que não quer atender — nenhuma cliente consegue
+  agendar nesse dia, e ele aparece como indisponível no calendário.
 - **Google Agenda automático**: cada agendamento confirmado cria um evento
   na agenda dela (`studiomrnails7@gmail.com`), com nome da cliente,
   procedimento, dia/horário (2h), WhatsApp, valor e **status do pagamento**
@@ -58,6 +61,27 @@ sistema-vercel/
 - **Data de início: 25/01/2027** (padrão). Antes dessa data nenhum dia pode
   ser agendado. A Mirian muda a data em Área da Mirian → Configurações →
   "Data de início dos atendimentos", quando confirmar a data exata.
+
+## Bloquear um dia em que ela não vai atender
+
+1. Abrir `/admin` e entrar com a senha.
+2. Aba **Dias bloqueados**.
+3. Escolher o dia no calendário e clicar em **Bloquear este dia**.
+4. O dia aparece na lista de dias bloqueados — e no calendário da cliente
+   ele fica indisponível, sem nenhum horário para escolher.
+5. Para liberar o dia de novo, clicar em **Desbloquear** ao lado dele na
+   lista.
+
+Detalhes importantes:
+
+- Só a Mirian vê essa aba — as clientes só veem o dia indisponível, sem
+  saber o motivo.
+- Bloquear um dia só impede **novas** reservas. Se já houver um
+  agendamento nesse dia, ele continua valendo: para desmarcar, cancele o
+  agendamento na aba **Agenda**.
+- Uma tentativa de reserva num dia bloqueado é recusada no servidor,
+  mesmo que alguém tente agendar sem passar pelo calendário da página.
+- Não dá para bloquear um dia que já passou.
 
 ## Deploy na Vercel — passo a passo (login com GitHub)
 
@@ -116,8 +140,77 @@ agente (ou ela) publicar depois.
   (Código Civil, art. 418) antes da chave Pix.
 - **Preços e procedimentos**: Procedimentos → adicionar, editar preço,
   desativar/reativar, marcar se é manutenção.
+- **Dias bloqueados**: aba "Dias bloqueados" → escolher o dia e clicar
+  em "Bloquear este dia". Ninguém agenda nesse dia; para liberar, clicar
+  em "Desbloquear" na lista.
 - **Fotos**: Procedimentos → escolher o procedimento e enviar a foto do
   trabalho dela. Começa sem foto.
+- **Pagamento automático (InfinitePay)**: Configurações → "Pagamento
+  automático (InfinitePay)" → colar a InfiniteTag (sem o $) e a chave de
+  API (começa com `inchk_`) e salvar. Ver seção própria abaixo.
+
+## Dashboard — tela inicial da área da Mirian
+
+Ao entrar na área dela, a primeira tela é o **Dashboard**: saudação com a
+data de hoje, cartões com total de clientes, agendamentos de hoje,
+faturamento de hoje e faturamento do mês, gráfico do faturamento dos
+últimos 6 meses e a agenda de hoje com o selo de pagamento de cada
+cliente (Pago / Sinal pago / Pagar no dia / Pendente).
+
+**Faturamento** aqui é o que já foi **recebido de verdade**, pelo estado
+do pagamento de cada reserva: sinal pago conta o valor do sinal, integral
+pago conta o valor com os 5% de desconto, pagar no dia só conta depois de
+pago, e reserva não paga ou cancelada conta zero. O valor entra no dia e
+no mês do atendimento, igual à aba Finanças (o "bruto" de lá continua
+sendo o valor cheio agendado — são números diferentes de propósito).
+
+## Pagamento automático — InfinitePay Checkout Integrado
+
+Com a InfiniteTag e a chave de API salvas em Configurações, a cliente que
+escolhe Pix (sinal de 50% ou integral) **não vê mais a chave Pix nem
+precisa enviar comprovante**: ao confirmar o agendamento, ela vai para a
+página segura de pagamento da InfinitePay, paga no Pix ou no cartão de
+crédito, e volta para o site, que mostra a tela de espera e confirma o
+pagamento sozinho. A Mirian recebe uma notificação "Pagamento confirmado"
+no celular e a reserva já aparece como paga no dashboard e nos
+agendamentos. Isso acaba com o risco de comprovante falso.
+
+Como funciona por dentro (documentação oficial:
+https://www.infinitepay.io/checkout-documentacao):
+
+1. O servidor cria o link de pagamento
+   (`POST https://api.checkout.infinitepay.io/links`) com o valor exato a
+   pagar agora — sinal = 50% do preço cheio, sem desconto; integral =
+   preço já com os 5% de desconto. **Nenhum desconto extra** é aplicado
+   na InfinitePay. O link aceita um pagamento só (`single_payment`).
+2. A InfinitePay avisa o site pelo webhook
+   (`/api/infinitepay-webhook`) quando o pagamento é aprovado. Como o
+   webhook não tem assinatura, o site **confere direto com a InfinitePay**
+   (`payment_check`) antes de marcar a reserva como paga — aviso falso
+   não marca nada.
+3. Se a cliente voltar ao site antes do aviso chegar, a tela de espera
+   pergunta ao servidor de 2 em 2 segundos e confirma do mesmo jeito.
+
+Segurança da chave: a chave de API fica guardada só no servidor (Vercel
+KV), nunca no código e nunca volta para navegador nenhum — na tela de
+Configurações ela só aparece como "chave salva ••••". Salvar com o campo
+da chave vazio mantém a chave guardada; o botão "Remover a chave salva"
+desliga o pagamento automático.
+
+**Sem a InfiniteTag/chave salvas — ou se a criação do link falhar — nada
+quebra**: o site volta sozinho para o fluxo de sempre (chave Pix +
+comprovante no WhatsApp). O "pagar no dia" nunca muda.
+
+Para ligar (uma vez só):
+
+1. No app InfinitePay: Vendas → Checkout → Configurações → ligar
+   **Habilitar Checkout Integrado** e criar uma API Key (ela aparece uma
+   vez só — guardar com cuidado, nunca mandar no chat).
+2. Na área da Mirian: Configurações → "Pagamento automático
+   (InfinitePay)" → colar a InfiniteTag (sem o $) e a chave → salvar.
+3. Testar com um agendamento de verdade de valor baixo: a InfinitePay não
+   tem ambiente de testes, então o teste é uma compra real (mínimo
+   R$ 1,00), que pode ser estornada depois pelo app.
 
 ## Finanças — como o lucro é calculado (igual ao sistema anterior)
 
@@ -214,6 +307,56 @@ O que o sistema faz:
    antigas que não precisa mais guardar. Os dados ficam no Vercel KV, na
    conta da Vercel dela, e no Google Agenda dela (só os eventos que ela
    autorizou a criar) — em nenhum outro lugar.
+
+## App instalável e notificações push (novo agendamento avisa no celular)
+
+O site é um PWA: a Mirian instala na tela inicial do iPhone (Safari >
+Compartilhar > Adicionar à Tela de Início) e ele abre como app, com a
+logomarca dourada sobre o bege. Quando uma cliente agenda (no site ou
+pela admin), a Mirian recebe um pop-up com som no celular, mesmo com o
+site fechado — a notificação leva só nome, procedimento, dia, horário e
+pagamento (nunca telefone nem data de nascimento da cliente).
+
+Arquivos: `public/manifest.json`, `public/sw.js` (service worker),
+`public/icons/icon-192.png`, `icon-512.png` e `apple-touch-icon.png`
+(gerados a partir da logomarca), `api/push.js` (inscrição, teste e chave
+pública), e a seção "Notificações no celular" em Configurações
+(`/admin`), com os botões Ativar / Enviar notificação de teste /
+Desativar e o status. As inscrições ficam no KV (`push:subs`); uma
+inscrição expirada (410/404) é removida sozinha. O envio é melhor
+esforço, com limite de 2,5 s: um agendamento nunca falha porque o push
+falhou.
+
+### Antes de funcionar: chaves VAPID (uma vez, na Vercel)
+
+1. Gerar um par de chaves (no computador de quem faz o deploy, nunca no
+   código nem no GitHub):
+   `node -e "console.log(require('web-push').generateVAPIDKeys())"`
+2. Na Vercel, projeto agendamento-mirian-ramos > Settings > Environment
+   Variables (Production e Preview), criar:
+   - `VAPID_PUBLIC_KEY` = a chave pública gerada
+   - `VAPID_PRIVATE_KEY` = a chave privada gerada (secreta, como senha)
+   - `VAPID_SUBJECT` = `mailto:studiomrnails7@gmail.com`
+3. Redeploy. Sem essas variáveis, a admin mostra "Notificações ainda não
+   configuradas" e tudo o resto continua funcionando.
+
+### Como a Mirian testa no iPhone
+
+1. No Safari, abra https://agendamento-mirian-ramos.vercel.app/ >
+   Compartilhar > Adicionar à Tela de Início.
+2. Abra o site pelo ícone novo na tela inicial, entre em `/admin` com a
+   senha > Configurações > Notificações no celular.
+3. Toque em "Ativar notificações no celular" e em Permitir quando o
+   iPhone perguntar. O status passa a "Notificações ativadas".
+4. Toque em "Enviar notificação de teste" — o pop-up tem que aparecer.
+5. Faça um agendamento de teste no site (depois cancele na admin): o
+   pop-up chega com nome, procedimento, dia e horário. Tocar nele abre
+   a área da Mirian.
+
+Limitação: no iPhone o push só funciona no site instalado na tela
+inicial pelo Safari (iOS 16.4 ou mais novo) e com as notificações
+permitidas. Abrindo o site só no Safari, sem instalar, o botão mostra
+essa explicação. No Android, funciona no Chrome instalado da mesma forma.
 
 ## O que ainda precisa da Mirian na hora do deploy
 
