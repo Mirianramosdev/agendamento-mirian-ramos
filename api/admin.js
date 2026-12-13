@@ -6,7 +6,7 @@
 // cancel-booking, delete-booking, delete-client, retry-calendar, admin-book,
 // clients, report, finance, add-expense, expenses, stock, stock-save, stock-delete,
 // services, service-save, get-config, set-config, set-infinitepay,
-// remove-infinitepay-key, upload-photo
+// remove-infinitepay-key, test-infinitepay, upload-photo
 // GET ?action=status -> { hasPassword }
 const L = require('./_lib');
 const { put } = require('@vercel/blob');
@@ -251,12 +251,28 @@ module.exports = async (req, res) => {
       if (chave && !chave.startsWith('inchk_')) return L.send(res, 400, { ok: false, error: 'Essa chave não parece ser da InfinitePay (ela começa com inchk_). Confira e cole de novo.' });
       await L.setConfig('infiniteTag', tag);
       if (chave) await L.setConfig('infiniteApiKey', chave);
+      // Tag/chave novas: o erro antigo não vale mais, limpa o diagnóstico.
+      await L.setConfig('infiniteUltimoErro', '');
+      await L.setConfig('infiniteUltimoErroEm', '');
       const atual = await L.getConfig();
-      return L.send(res, 200, { ok: true, infiniteTag: tag, infiniteApiKeySalva: !!String(atual.infiniteApiKey || '').trim(), pagamentoAutomatico: L.infiniteConfigurado(atual) });
+      return L.send(res, 200, { ok: true, infiniteTag: tag, infiniteApiKeySalva: !!String(atual.infiniteApiKey || '').trim(), pagamentoAutomatico: L.infiniteConfigurado(atual), infiniteUltimoErro: '', infiniteUltimoErroEm: '' });
     }
     if (action === 'remove-infinitepay-key') {
       await L.setConfig('infiniteApiKey', '');
-      return L.send(res, 200, { ok: true, infiniteApiKeySalva: false, pagamentoAutomatico: false });
+      await L.setConfig('infiniteUltimoErro', '');
+      await L.setConfig('infiniteUltimoErroEm', '');
+      return L.send(res, 200, { ok: true, infiniteApiKeySalva: false, pagamentoAutomatico: false, infiniteUltimoErro: '', infiniteUltimoErroEm: '' });
+    }
+    // Teste de conexão com a InfinitePay: cria um link real de R$ 1,00
+    // (mínimo da InfinitePay) sem criar agendamento. Se falhar, devolve a
+    // mensagem da InfinitePay para ela ver na tela (sem a chave, nunca).
+    if (action === 'test-infinitepay') {
+      if (!L.infiniteConfigurado(cfg))
+        return L.send(res, 400, { ok: false, error: 'Preencha a InfiniteTag e a chave de API e salve antes de testar.' });
+      const { url, erro } = await L.testarConexaoInfinitePay(cfg, L.originFromReq(req));
+      if (url) return L.send(res, 200, { ok: true, sucesso: true, paymentUrl: url, infiniteUltimoErro: '', infiniteUltimoErroEm: '', mensagem: 'Conexão com a InfinitePay funcionando! O link de teste de R$ 1,00 foi criado (não precisa pagar).' });
+      const atual = await L.getConfig();
+      return L.send(res, 200, { ok: true, sucesso: false, infiniteUltimoErro: atual.infiniteUltimoErro || erro, infiniteUltimoErroEm: atual.infiniteUltimoErroEm || '', mensagem: 'A InfinitePay recusou a criação do link de teste: ' + (erro || 'erro desconhecido') + '. Confira se a InfiniteTag é exatamente a da conta onde a chave foi criada e se o Checkout Integrado está ligado no aplicativo da InfinitePay.' });
     }
     if (action === 'upload-photo') {
       // body: { servicoId, fileName, contentType, base64 } — foto do trabalho dela

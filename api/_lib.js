@@ -21,6 +21,12 @@ const DEFAULT_CONFIG = {
   // nem para a página pública, nem para a admin (lá só aparece "salva").
   infiniteTag: '',
   infiniteApiKey: '',
+  // Diagnóstico do pagamento automático: último erro ao criar o link de
+  // pagamento (status HTTP + mensagem da InfinitePay, SEM a chave), para
+  // aparecer nas Configurações da área dela. Limpo quando um link é
+  // criado com sucesso ou quando ela salva tag/chave de novo.
+  infiniteUltimoErro: '',
+  infiniteUltimoErroEm: '',
 };
 
 const SERVICES_SEED = [
@@ -309,19 +315,115 @@ async function dashboardData(agora) {
 const INFINITE_API = 'https://api.checkout.infinitepay.io';
 function infiniteTagLimpa(cfg) { return String((cfg && cfg.infiniteTag) || '').trim().replace(/^\$/, '').replace(/\s+/g, ''); }
 function infiniteConfigurado(cfg) { return !!(infiniteTagLimpa(cfg) && String((cfg && cfg.infiniteApiKey) || '').trim()); }
-async function infinitePost(cfg, caminho, payload) {
+async function infinitePost(cfg, caminho, payload, usarChave) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 8000);
+  const timer = setTimeout(() => ctrl.abort(), 6000);
   try {
+    const headers = { 'Content-Type': 'application/json' };
+    // A chave só vai quando a chamada precisa dela (options do link e
+    // payment_check). Nas tentativas de reserva sem chave, o header nem
+    // é enviado — assim uma chave errada não derruba a criação do link.
+    if (usarChave !== false) headers['X-Api-Key'] = String(cfg.infiniteApiKey || '').trim();
     const r = await fetch(INFINITE_API + caminho, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Api-Key': String(cfg.infiniteApiKey || '').trim() },
+      headers,
       body: JSON.stringify(payload),
       signal: ctrl.signal,
     });
-    const data = await r.json().catch(() => null);
-    return { status: r.status, data };
+    // Lê como texto primeiro: se a resposta não for JSON (ex.: a URL do
+    // link em texto puro), não perdemos a informação.
+    const texto = await r.text().catch(() => '');
+    let data = null;
+    try { data = JSON.parse(texto); } catch (e) { data = null; }
+    return { status: r.status, data, texto };
   } finally { clearTimeout(timer); }
+}
+// Extrai a URL do link de pagamento da resposta, seja qual for o formato:
+// {url}, {link}, {checkout_url}, {link_url}, aninhado em {data:{...}},
+// texto puro com a URL, ou qualquer campo com uma URL https da InfinitePay.
+function extrairUrlLink(data, texto) {
+  const ehUrl = (s) => typeof s === 'string' && /^https:\/\/\S+$/.test(s.trim());
+  if (ehUrl(texto)) return texto.trim();
+  if (ehUrl(data)) return data.trim();
+  if (!data || typeof data !== 'object') return '';
+  for (const campo of ['url', 'link', 'checkout_url', 'link_url', 'payment_url', 'paymentUrl', 'checkoutUrl']) {
+    if (ehUrl(data[campo])) return data[campo].trim();
+  }
+  if (data.data && typeof data.data === 'object') {
+    const aninhada = extrairUrlLink(data.data, '');
+    if (aninhada) return aninhada;
+  }
+  for (const valor of Object.values(data)) {
+    if (ehUrl(valor) && /infinitepay/i.test(valor)) return valor.trim();
+  }
+  return '';
+}
+// Mensagem de erro da InfinitePay em texto curto e seguro para guardar e
+// mostrar na área da Mirian: status HTTP + código/mensagem da resposta.
+// NUNCA inclui a chave de API nem o payload enviado.
+function mensagemErroInfinite(status, data, texto) {
+  let detalhe = '';
+  if (data && typeof data === 'object') {
+    const bruto = data.error || data.message || data.code || data.detail || '';
+    detalhe = typeof bruto === 'string' ? bruto : JSON.stringify(bruto);
+    if (data.code && data.message && data.code !== data.message) detalhe = data.code + ': ' + data.message;
+  } else if (texto) detalhe = texto;
+  detalhe = String(detalhe || '').replace(/inchk_[A-Za-z0-9_-]+/g, 'inchk_••••').replace(/\s+/g, ' ').trim().slice(0, 300);
+  return 'HTTP ' + status + (detalhe ? ' — ' + detalhe : ' — sem mensagem da InfinitePay');
+}
+async function registrarErroInfinite(mensagem) {
+  try {
+    await kv.hset('config', { infiniteUltimoErro: String(mensagem || '').slice(0, 400), infiniteUltimoErroEm: new Date().toISOString() });
+  } catch (e) {}
+}
+async function limparErroInfinite() {
+  try { await kv.hset('config', { infiniteUltimoErro: '', infiniteUltimoErroEm: '' }); } catch (e) {}
+}
+// Cria um link de pagamento na InfinitePay com tentativas em cascata.
+// Motivo (falha real em 2026-12-13): com tag+chave salvas, a criação do
+// link falhou e a cliente caiu no fluxo antigo da chave Pix, sem nenhum
+// registro do porquê. Causas prováveis segundo a documentação oficial:
+// 403 quando chave e handle são de contas diferentes; erro
+// external_checkout_not_enabled quando o checkout não está habilitado na
+// conta da handle (ou a handle está errada); recusa de campo opcional
+// (customer.phone_number, options). Por isso, se a tentativa completa
+// falhar, tentamos de novo simplificando:
+//   1. completa: handle + chave + customer + options;
+//   2. só a chave (handle é opcional com chave) e sem customer;
+//   3. só a handle, sem chave, sem customer e sem options.
+// Se qualquer uma criar o link, a cliente paga na InfinitePay do mesmo
+// jeito (webhook/payment_check confirmam). Se todas falharem, o erro da
+// PRIMEIRA tentativa (a mais completa) fica guardado para diagnóstico.
+async function criarLinkInfinitePayGenerico(cfg, { descricao, valorCentavos, orderNsu, origin, customer }) {
+  const base = {
+    items: [{ description: descricao, price: valorCentavos, quantity: 1 }],
+    order_nsu: orderNsu,
+    redirect_url: origin + '/?pagamento=retorno&reserva=' + encodeURIComponent(orderNsu),
+    webhook_url: origin + '/api/infinitepay-webhook',
+  };
+  const handle = infiniteTagLimpa(cfg);
+  const tentativas = [
+    { payload: { handle, ...base, ...(customer ? { customer } : {}), options: { single_payment: true, require_delivery_address: false } }, usarChave: true },
+    { payload: { ...base, options: { single_payment: true, require_delivery_address: false } }, usarChave: true },
+    { payload: { handle, ...base }, usarChave: false },
+  ];
+  let primeiroErro = '';
+  for (const tentativa of tentativas) {
+    try {
+      const { status, data, texto } = await infinitePost(cfg, '/links', tentativa.payload, tentativa.usarChave);
+      const url = status >= 200 && status < 300 ? extrairUrlLink(data, texto) : '';
+      if (url) { await limparErroInfinite(); return { url, erro: '' }; }
+      const erro = status >= 200 && status < 300
+        ? 'HTTP ' + status + ' — a InfinitePay respondeu sem a URL do link'
+        : mensagemErroInfinite(status, data, texto);
+      if (!primeiroErro) primeiroErro = erro;
+    } catch (e) {
+      const erro = 'Sem resposta da InfinitePay (' + (e && e.name === 'AbortError' ? 'tempo esgotado' : 'falha de rede') + ')';
+      if (!primeiroErro) primeiroErro = erro;
+    }
+  }
+  await registrarErroInfinite(primeiroErro);
+  return { url: '', erro: primeiroErro };
 }
 // Cria o link de pagamento da reserva. O valor enviado é EXATAMENTE o que
 // a cliente deve pagar agora (sinal = 50% do preço cheio, sem desconto;
@@ -330,18 +432,26 @@ async function infinitePost(cfg, caminho, payload) {
 // fluxo volta para a chave Pix + comprovante no WhatsApp, como antes).
 async function criarLinkInfinitePay(cfg, booking, origin) {
   const descricao = booking.servico + (booking.pagamento === 'pix_sinal' ? ' — sinal de 50%' : booking.pagamento === 'cartao_integral' ? ' — cartão de crédito' : ' — pagamento integral');
-  const payload = {
-    handle: infiniteTagLimpa(cfg),
-    items: [{ description: descricao, price: Math.round(money(booking.valorAgora) * 100), quantity: 1 }],
-    order_nsu: booking.id,
-    redirect_url: origin + '/?pagamento=retorno&reserva=' + encodeURIComponent(booking.id),
-    webhook_url: origin + '/api/infinitepay-webhook',
+  const { url } = await criarLinkInfinitePayGenerico(cfg, {
+    descricao,
+    valorCentavos: Math.round(money(booking.valorAgora) * 100),
+    orderNsu: booking.id,
+    origin,
     customer: { name: booking.nome, phone_number: '55' + normPhone(booking.whatsapp) },
-    options: { single_payment: true, require_delivery_address: false },
-  };
-  const { status, data } = await infinitePost(cfg, '/links', payload);
-  if (status < 200 || status >= 300 || !data) return '';
-  return data.url || data.link || data.checkout_url || '';
+  });
+  return url;
+}
+// Teste de conexão da área da Mirian: cria um link real de R$ 1,00 (valor
+// mínimo da InfinitePay) sem criar agendamento nenhum. Serve para ela ver
+// na hora se tag/chave estão certas; o link pode simplesmente não ser pago.
+async function testarConexaoInfinitePay(cfg, origin) {
+  return criarLinkInfinitePayGenerico(cfg, {
+    descricao: 'Teste de conexão',
+    valorCentavos: 100,
+    orderNsu: 'teste-conexao-' + uid(),
+    origin,
+    customer: null,
+  });
 }
 // Pergunta à InfinitePay se o pagamento foi aprovado de verdade.
 // paid_amount pode ser maior que amount (parcelado com taxa repassada),
@@ -388,4 +498,4 @@ function originFromReq(req) {
   return host ? proto + '://' + host : 'https://agendamento-mirian-ramos.vercel.app';
 }
 
-module.exports = { kv, DEFAULT_CONFIG, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, cuiabaTodayStr, cuiabaDataExtenso, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking, PAGAMENTO_LABEL, valorRecebido, statusPagamento, dashboardData, infiniteTagLimpa, infiniteConfigurado, criarLinkInfinitePay, verificarPagamentoInfinitePay, marcarPagoInfinitePay, originFromReq };
+module.exports = { kv, DEFAULT_CONFIG, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, cuiabaTodayStr, cuiabaDataExtenso, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking, PAGAMENTO_LABEL, valorRecebido, statusPagamento, dashboardData, infiniteTagLimpa, infiniteConfigurado, criarLinkInfinitePay, testarConexaoInfinitePay, verificarPagamentoInfinitePay, marcarPagoInfinitePay, originFromReq };
