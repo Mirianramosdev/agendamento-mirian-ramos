@@ -288,6 +288,9 @@ td,th{border-bottom:1px solid #eee;padding:8px 4px;text-align:left}
 .alerta-whats{background:#ffe1de;border:1.5px solid #e8a49e;border-radius:12px;padding:14px;margin:14px 0;color:var(--danger);font-size:1.05rem;line-height:1.45}
 .alerta-whats b{color:var(--danger)}
 button.whats{background:#1faa55}
+a#btn-pagar{display:block;margin:6px 0 12px}
+a#btn-pagar.hidden{display:none}
+a#btn-pagar button{width:100%}
 a#btn-whats-oi,a#btn-whats-pix{display:block;margin:6px 0 12px}
 a#btn-whats-oi button,a#btn-whats-pix button{width:100%}
 .okmsg{background:#e2f0d9;border:1px solid #9ec98a;border-radius:10px;padding:12px;margin:10px 0}
@@ -306,6 +309,35 @@ footer p{margin:4px 0}
 .ag-dia-info{font-size:.92rem;color:var(--muted);margin-top:2px}
 /* ---------- aba Clientes: mensagens e opções escondidas atrás de um botão ---------- */
 .cliente-opcoes{margin-top:10px}
+
+/* ---------- Dashboard: cartões de resumo e gráfico de faturamento ---------- */
+.dash-cards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:14px 0 6px}
+@media(max-width:760px){.dash-cards{grid-template-columns:1fr 1fr}}
+.dash-card{
+  background:var(--bg-soft);border:1.5px solid var(--border);border-radius:14px;
+  padding:16px 14px;display:flex;flex-direction:column;gap:4px;
+  box-shadow:0 2px 8px rgba(61,56,42,.07);
+}
+.dash-card-label{font-size:.88rem;color:var(--muted);font-weight:500}
+.dash-card-value{
+  font-family:Georgia,"Times New Roman",serif;font-size:1.65rem;font-weight:600;
+  color:var(--olive-dark);line-height:1.15;
+}
+.dash-chart{
+  display:flex;align-items:flex-end;gap:10px;height:190px;
+  background:var(--bg-soft);border:1.5px solid var(--border);border-radius:14px;
+  padding:16px 14px 10px;margin:8px 0 4px;
+}
+.dash-bar-col{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:6px;height:100%;min-width:0}
+.dash-bar-value{font-size:.78rem;font-weight:700;color:var(--gold);white-space:nowrap}
+.dash-bar{
+  width:min(44px,80%);border-radius:8px 8px 3px 3px;min-height:4px;
+  background:linear-gradient(180deg,var(--gold-bright),var(--gold-soft));
+  border:1px solid var(--border-strong);
+}
+.dash-bar.atual{background:linear-gradient(180deg,var(--olive),#8a945f);border-color:var(--olive-dark)}
+.dash-bar-label{font-size:.85rem;color:var(--muted);text-transform:capitalize}
+.badge.dourado{background:#f7ecc4;color:var(--gold)}
 
 @media(max-width:620px){.servicos,.services{grid-template-columns:1fr}.dia,.cal-day{font-size:13px}}
 @media (prefers-reduced-motion: reduce){html{scroll-behavior:auto}}

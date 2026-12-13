@@ -32,14 +32,30 @@
 
   <div id="app" class="hidden">
     <div class="tabs">
-      <button data-tab="agenda" class="active">Agenda</button><button data-tab="agendamentos">Agendamentos</button><button data-tab="bloqueados">Dias bloqueados</button><button data-tab="clientes">Clientes</button>
+      <button data-tab="dashboard" class="active">Dashboard</button><button data-tab="agenda">Agenda</button><button data-tab="agendamentos">Agendamentos</button><button data-tab="bloqueados">Dias bloqueados</button><button data-tab="clientes">Clientes</button>
       <button data-tab="relatorio">Relatório</button><button data-tab="financas">Finanças</button>
       <button data-tab="estoque">Estoque</button><button data-tab="procedimentos">Procedimentos</button>
       <button data-tab="config">Configurações</button>
       <button class="sec" id="sair">Sair</button>
     </div>
 
-    <section class="step" id="tab-agenda">
+    <section class="step" id="tab-dashboard">
+      <div class="step-head"><span class="step-num" aria-hidden="true">✦</span><h2 id="dash-saudacao">Olá, Mirian</h2></div>
+      <p class="step-sub" id="dash-data">Carregando o resumo do seu studio…</p>
+      <div class="dash-cards">
+        <div class="dash-card"><span class="dash-card-label">Clientes</span><span class="dash-card-value" id="dash-clientes">—</span></div>
+        <div class="dash-card"><span class="dash-card-label">Agendamentos de hoje</span><span class="dash-card-value" id="dash-hoje">—</span></div>
+        <div class="dash-card"><span class="dash-card-label">Faturamento de hoje</span><span class="dash-card-value" id="dash-fat-hoje">—</span></div>
+        <div class="dash-card"><span class="dash-card-label">Faturamento do mês</span><span class="dash-card-value" id="dash-fat-mes">—</span></div>
+      </div>
+      <p class="step-sub">Faturamento é o que já foi recebido de verdade: sinal pago conta o sinal, integral pago conta o valor com desconto, e pagar no dia só conta depois de pago.</p>
+      <h3>Faturamento — últimos 6 meses</h3>
+      <div class="dash-chart" id="dash-grafico"></div>
+      <h3>Agenda de hoje</h3>
+      <div id="dash-agenda-hoje"><p class="step-sub">Carregando…</p></div>
+    </section>
+
+    <section class="step hidden" id="tab-agenda">
       <div class="step-head"><span class="step-num" aria-hidden="true">✦</span><h2>Agenda</h2></div>
       <p class="step-sub">O mês num relance: toque num dia para ver os agendamentos dele. A lista completa fica na aba Agendamentos.</p>
       <div class="cal-head"><button class="cal-nav" id="ag-cal-ant" type="button" aria-label="Mês anterior">‹</button><div class="cal-title" id="ag-cal-mes"></div><button class="cal-nav" id="ag-cal-prox" type="button" aria-label="Próximo mês">›</button></div>
@@ -153,6 +169,15 @@
       <select id="cfg-festivo"><option value="false">Desligado</option><option value="true">Ligado</option></select>
       <p class="step-sub">Com o modo festivo ligado, a cliente só reserva com Pix (sinal de 50% ou integral) e vê o aviso de cancelamento com menos de 3 horas (art. 418 do Código Civil).</p>
       <button id="salvar-config">Salvar configurações</button><span id="cfg-msg"></span>
+      <h3>Pagamento automático (InfinitePay)</h3>
+      <p class="step-sub">Com a InfiniteTag e a chave de API preenchidas aqui, a cliente que escolher Pix (sinal ou integral) paga na página segura da InfinitePay, no Pix ou no cartão, e o pagamento confirma sozinho no seu dashboard — sem depender de comprovante no WhatsApp. Sem preencher, continua o jeito de sempre: chave Pix + comprovante.</p>
+      <label for="cfg-infinite-tag">InfiniteTag (seu nome de usuário na InfinitePay, sem o $)</label><input id="cfg-infinite-tag" placeholder="Ex.: mirianramos" autocomplete="off">
+      <label for="cfg-infinite-key">Chave de API (começa com inchk_)</label><input id="cfg-infinite-key" type="password" placeholder="Cole a chave aqui" autocomplete="off">
+      <p class="step-sub" id="infinite-status">Verificando…</p>
+      <p class="step-sub">A chave fica guardada só no servidor e nunca aparece de novo na tela. Se deixar o campo da chave vazio e salvar, a chave já guardada continua valendo.</p>
+      <button id="salvar-infinite">Salvar pagamento automático</button>
+      <button id="remover-infinite" class="sec hidden">Remover a chave salva</button>
+      <span id="infinite-msg"></span>
       <h3>Notificações no celular</h3>
       <p class="step-sub">Quando uma cliente agendar no site, você recebe um aviso com som na tela do celular, mesmo com o site fechado. Para funcionar no iPhone, instale o site na tela inicial pelo Safari (Compartilhar &gt; Adicionar à Tela de Início) e abra por esse ícone.</p>
       <p id="notif-status">Verificando notificações…</p>

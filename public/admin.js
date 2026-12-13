@@ -98,7 +98,7 @@ async function init() {
     TOKEN = r.token; sessionStorage.setItem(TOKEN_KEY, TOKEN); enterApp();
   };
 }
-function enterApp() { $('login-card').classList.add('hidden'); $('app').classList.remove('hidden'); loadAgenda(); loadAgendaCal(); loadBloqueados(); loadClientes(); loadRelatorio('mes'); loadFinancas(); loadEstoque(); loadServicos(); loadConfig(); setupNovoAgendamento(); setupNotificacoes(); wire(); }
+function enterApp() { $('login-card').classList.add('hidden'); $('app').classList.remove('hidden'); loadDashboard(); loadAgenda(); loadAgendaCal(); loadBloqueados(); loadClientes(); loadRelatorio('mes'); loadFinancas(); loadEstoque(); loadServicos(); loadConfig(); setupNovoAgendamento(); setupNotificacoes(); wire(); }
 // Notificações push no celular da Mirian: quando uma cliente agenda,
 // o celular dela toca e mostra o pop-up, mesmo com o site fechado.
 // No iPhone, o push só funciona no site instalado na tela inicial pelo
@@ -250,6 +250,7 @@ function wire() {
     $('tab-' + b.dataset.tab).classList.remove('hidden');
     // Cada aba recarrega os dados dela ao abrir, para ela ver sempre
     // a versão atual, sem precisar recarregar a página.
+    if (b.dataset.tab === 'dashboard') loadDashboard();
     if (b.dataset.tab === 'agenda') loadAgendaCal();
     if (b.dataset.tab === 'agendamentos') loadAgenda();
     if (b.dataset.tab === 'clientes') loadClientes();
@@ -384,6 +385,27 @@ function wire() {
     $('cfg-whats').value = formatWhats(whats); $('cfg-whats-display').value = whatsDisplay;
     $('cfg-msg').textContent = 'Configurações salvas.';
   };
+  // Pagamento automático (InfinitePay): salva InfiniteTag + chave de API.
+  // O campo da chave começa sempre vazio (a chave nunca volta para a
+  // tela); salvar com ele vazio mantém a chave já guardada.
+  $('salvar-infinite').onclick = async () => {
+    const r = await admin('set-infinitepay', { infiniteTag: $('cfg-infinite-tag').value, infiniteApiKey: $('cfg-infinite-key').value });
+    if (!r.ok) return ($('infinite-msg').textContent = r.error || 'Não foi possível salvar.');
+    $('cfg-infinite-tag').value = r.infiniteTag || '';
+    $('cfg-infinite-key').value = '';
+    atualizarStatusInfinite(r);
+    $('infinite-msg').textContent = r.pagamentoAutomatico
+      ? 'Pronto! Pagamento automático ligado: a cliente paga na InfinitePay e a confirmação chega sozinha.'
+      : 'Salvo. Para ligar o pagamento automático, preencha a InfiniteTag e a chave de API.';
+  };
+  $('remover-infinite').onclick = async () => {
+    if (!confirm('Remover a chave de API salva? O pagamento automático desliga e volta a chave Pix + comprovante no WhatsApp.')) return;
+    const r = await admin('remove-infinitepay-key', {});
+    if (!r.ok) return ($('infinite-msg').textContent = r.error || 'Não foi possível remover.');
+    $('cfg-infinite-key').value = '';
+    atualizarStatusInfinite(r);
+    $('infinite-msg').textContent = 'Chave removida. Pagamento automático desligado.';
+  };
   // Auto-logout ao sair da aba (ela gosta dessa proteção).
   window.addEventListener('pagehide', () => { if (TOKEN) navigator.sendBeacon('/api/admin', JSON.stringify({ action: 'logout', token: TOKEN })); sessionStorage.removeItem(TOKEN_KEY); });
 }
@@ -405,6 +427,65 @@ function mudarMesAgenda(delta) {
   const d = new Date(y, m - 1 + delta, 1);
   $('mes-agenda').value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
   loadAgenda();
+}
+
+// ---------- Dashboard: tela inicial da área da Mirian ----------
+// Resumo do studio num relance: clientes, agendamentos de hoje,
+// faturamento recebido hoje e no mês, gráfico dos últimos 6 meses e a
+// agenda de hoje com o selo de pagamento de cada cliente.
+async function loadDashboard() {
+  const r = await admin('dashboard', {});
+  if (!r.ok) return;
+  $('dash-saudacao').textContent = 'Olá, Mirian';
+  $('dash-data').textContent = r.dataExtenso + ' — resumo do seu studio.';
+  $('dash-clientes').textContent = r.totalClientes;
+  $('dash-hoje').textContent = r.agendamentosHoje;
+  $('dash-fat-hoje').textContent = BRL(r.faturamentoHoje);
+  $('dash-fat-mes').textContent = BRL(r.faturamentoMes);
+  // Gráfico de barras só com HTML/CSS, nas cores do studio.
+  const grafico = $('dash-grafico');
+  grafico.innerHTML = '';
+  const maximo = Math.max(...r.ultimos6Meses.map((m) => m.valor), 1);
+  r.ultimos6Meses.forEach((m, i) => {
+    const coluna = document.createElement('div');
+    coluna.className = 'dash-bar-col';
+    const valor = document.createElement('span');
+    valor.className = 'dash-bar-value';
+    valor.textContent = BRL(m.valor);
+    const barra = document.createElement('div');
+    barra.className = 'dash-bar' + (i === r.ultimos6Meses.length - 1 ? ' atual' : '');
+    barra.style.height = Math.max(4, Math.round(m.valor / maximo * 100)) + '%';
+    barra.title = m.rotulo + ': ' + BRL(m.valor);
+    const rotulo = document.createElement('span');
+    rotulo.className = 'dash-bar-label';
+    rotulo.textContent = m.rotulo;
+    coluna.appendChild(valor); coluna.appendChild(barra); coluna.appendChild(rotulo);
+    grafico.appendChild(coluna);
+  });
+  // Agenda de hoje: horário, cliente, procedimento e selo de pagamento.
+  const lista = $('dash-agenda-hoje');
+  lista.innerHTML = '';
+  if (!r.agendaHoje.length) { lista.innerHTML = '<p class="step-sub">Nenhum agendamento hoje. Aproveite o dia! 💛</p>'; return; }
+  const seloClasse = { Pago: 'verde', 'Sinal pago': 'dourado', 'Pagar no dia': 'oliva', Pendente: 'verm' };
+  r.agendaHoje.forEach((b) => {
+    const card = document.createElement('div');
+    card.className = 'ag-dia-card';
+    const head = document.createElement('div');
+    head.className = 'ag-dia-head';
+    const nm = document.createElement('b'); nm.textContent = b.nome;
+    const hora = document.createElement('span'); hora.className = 'ag-dia-hora'; hora.textContent = b.hora;
+    head.appendChild(nm); head.appendChild(hora);
+    card.appendChild(head);
+    const info = document.createElement('div');
+    info.className = 'ag-dia-info';
+    info.textContent = b.servico + ' ';
+    const selo = document.createElement('span');
+    selo.className = 'badge ' + (seloClasse[b.statusPagamento] || 'oliva');
+    selo.textContent = b.statusPagamento;
+    info.appendChild(selo);
+    card.appendChild(info);
+    lista.appendChild(card);
+  });
 }
 
 async function loadAgenda() {
@@ -710,9 +791,29 @@ async function loadServicos() {
     const o = document.createElement('option'); o.value = s.id; o.textContent = s.nome; $('foto-svc').appendChild(o);
   });
 }
+// Mostra se o pagamento automático está ligado, sem nunca mostrar a chave.
+function atualizarStatusInfinite(cfg) {
+  const el = $('infinite-status'); if (!el) return;
+  const tag = String(cfg.infiniteTag || '').trim();
+  const temChave = !!cfg.infiniteApiKeySalva;
+  el.textContent = tag && temChave
+    ? 'Pagamento automático ligado para $' + tag + ' (chave salva ••••).'
+    : temChave
+      ? 'Chave salva (••••). Falta preencher a InfiniteTag para ligar.'
+      : tag
+        ? 'InfiniteTag salva ($' + tag + '). Falta colar a chave de API para ligar.'
+        : 'Pagamento automático desligado. Preencha a InfiniteTag e a chave de API para ligar.';
+  $('cfg-infinite-key').placeholder = temChave ? 'Chave já salva (••••) — cole outra só para trocar' : 'Cole a chave aqui';
+  $('remover-infinite').classList.toggle('hidden', !temChave);
+}
 async function loadConfig() {
   const r = await admin('get-config', {}); if (!r.ok) return;
   $('cfg-start').value = r.config.startDate || ''; $('cfg-pix').value = r.config.pixKey || '';
+  // Pagamento automático: a InfiniteTag aparece; a chave de API nunca
+  // volta para a tela — só o aviso de que existe uma salva.
+  $('cfg-infinite-tag').value = r.config.infiniteTag || '';
+  $('cfg-infinite-key').value = '';
+  atualizarStatusInfinite(r.config);
   // WhatsApp de atendimento: o campo mostra o número formatado (com DDD),
   // e o campo de exibição mostra como ele aparece no site para as clientes.
   const _w = String(r.config.whatsapp || '').replace(/\D/g, '').replace(/^55/, '');

@@ -83,6 +83,60 @@ async function init() {
   $('copiar-chave').onclick = () => { navigator.clipboard && navigator.clipboard.writeText(window.__pixKey || ''); $('copiar-chave').textContent = 'Chave copiada!'; };
   $('fechar-festivo').onclick = () => $('modal-festivo').classList.add('hidden');
   $('entendi-festivo').onclick = () => $('modal-festivo').classList.add('hidden');
+  tratarRetornoPagamento();
+}
+
+// A cliente voltou da página de pagamento da InfinitePay
+// (/?pagamento=retorno&reserva=ID, com receipt_url, order_nsu, slug,
+// capture_method e transaction_nsu que a InfinitePay acrescenta).
+// Mostra a tela de espera e pergunta ao servidor, de 2 em 2 segundos,
+// se o pagamento já confirmou — a confirmação de verdade é sempre do
+// servidor (webhook + payment_check), nunca só da volta da cliente.
+async function tratarRetornoPagamento() {
+  const params = new URLSearchParams(location.search);
+  if (params.get('pagamento') !== 'retorno') return;
+  const bookingId = params.get('reserva') || params.get('order_nsu') || '';
+  if (!bookingId) return;
+  let pendente = null;
+  try { pendente = JSON.parse(sessionStorage.getItem('mirian-pagamento-pendente') || 'null'); } catch (e) {}
+  const fim = $('fim');
+  fim.classList.remove('hidden');
+  $('fim-titulo').textContent = 'Confirmando seu pagamento…';
+  $('pag-status').innerHTML = '<p>Estamos confirmando o seu pagamento. Aguarde alguns segundos, sem fechar esta página. 💛</p>';
+  if (pendente && pendente.bookingId === bookingId) {
+    $('fim-texto').innerHTML = `<b>${escHtml(pendente.servico)}</b> — ${pendente.data.split('-').reverse().join('/')} às ${pendente.hora}<br>Valor: ${BRL(pendente.preco)} &bull; Pagamento: ${pendente.pagamento === 'pix_sinal' ? 'Sinal 50% — ' + BRL(pendente.valorAgora) : 'Integral — ' + BRL(pendente.valorAgora)}`;
+    const pagTxt = pagTexto(pendente.pagamento, pendente.valorAgora, pendente.preco);
+    const dataBR = pendente.data.split('-').reverse().join('/');
+    $('btn-whats').href = 'https://wa.me/' + CFG.whatsapp + '?text=' + encodeURIComponent(msgConfirmacao('Olá, Mirian!', pendente.nome, pendente.servico, dataBR, pendente.hora, pagTxt, pendente.whatsappCliente));
+    $('btn-whats-oi').href = 'https://wa.me/' + CFG.whatsapp + '?text=' + encodeURIComponent(msgConfirmacao('Oi, Mirian!', pendente.nome, pendente.servico, dataBR, pendente.hora, pagTxt, pendente.whatsappCliente));
+    if (pendente.paymentUrl) { $('btn-pagar').href = pendente.paymentUrl; }
+  }
+  window.scrollTo({ top: fim.offsetTop - 20, behavior: 'smooth' });
+  const qs = 'payment-status&bookingId=' + encodeURIComponent(bookingId)
+    + (params.get('transaction_nsu') ? '&transaction_nsu=' + encodeURIComponent(params.get('transaction_nsu')) : '')
+    + (params.get('slug') ? '&slug=' + encodeURIComponent(params.get('slug')) : '');
+  for (let tentativa = 0; tentativa < 15; tentativa++) {
+    try {
+      const r = await api(qs);
+      if (r.ok && r.pago) {
+        $('fim-titulo').textContent = 'Pagamento confirmado! 🎉';
+        $('pag-status').innerHTML = '<p><b>Seu horário está garantido.</b> O pagamento foi confirmado automaticamente, sem precisar enviar comprovante. Te espero no studio! 💛</p>';
+        if (!pendente) $('fim-texto').innerHTML = `<b>${escHtml(r.servico)}</b> — ${r.data.split('-').reverse().join('/')} às ${r.hora}`;
+        $('btn-pagar').classList.add('hidden');
+        try { sessionStorage.removeItem('mirian-pagamento-pendente'); } catch (e) {}
+        history.replaceState(null, '', location.pathname);
+        return;
+      }
+    } catch (e) {}
+    await new Promise((res) => setTimeout(res, 2000));
+  }
+  // Ainda não confirmou: pode ser só demora do banco. Não assusta a
+  // cliente — o horário continua reservado e ela pode pagar de novo pelo
+  // mesmo link ou falar com a Mirian.
+  $('fim-titulo').textContent = 'Horário reservado!';
+  $('pag-status').innerHTML = '<p>Ainda estamos aguardando a confirmação do pagamento. Se você já pagou, aguarde alguns minutos: a confirmação é automática. Se ainda não pagou, toque no botão abaixo para pagar.</p>';
+  if (pendente && pendente.paymentUrl) $('btn-pagar').classList.remove('hidden');
+  history.replaceState(null, '', location.pathname);
 }
 
 function renderServices() {
@@ -173,6 +227,15 @@ function renderPayment() {
       + '\nQuero agendar ' + state.servico.nome + (quando ? ' para o dia ' + quando : '') + ' e pagar via Pix.'
       + '\nQual é a sua chave Pix?';
     const whatsSemChave = 'https://wa.me/' + CFG.whatsapp + '?text=' + encodeURIComponent(msgSemChave);
+    // Pagamento automático ligado: a cliente paga na página segura da
+    // InfinitePay (Pix ou cartão) e a confirmação chega sozinha — nada de
+    // chave Pix nem comprovante no WhatsApp.
+    if (CFG.pagamentoAutomatico) {
+      detalhe.innerHTML = base
+        + `<div class="pix-detalhe"><p>Valor a pagar agora: <b>${BRL(valorAgora)}</b></p>`
+        + '<p>Ao confirmar o agendamento, você vai para a <b>página segura de pagamento</b> e paga no Pix ou no cartão. A confirmação é automática, sem precisar enviar comprovante. 💛</p></div>';
+      return;
+    }
     if (!CFG.pixKey) {
       detalhe.innerHTML = base
         + '<div class="aviso"><b>A chave Pix ainda não foi cadastrada.</b> A Mirian ainda não cadastrou a chave Pix nas Configurações da área dela. Enquanto isso, escolha “Pagar no dia do procedimento” ou fale com ela no WhatsApp para combinar o pagamento.</div>'
@@ -244,6 +307,25 @@ async function confirmar() {
   // da Mirian e confirmar a reserva.
   const msgOi = encodeURIComponent(msgConfirmacao('Oi, Mirian!', nomeCli, r.servico, dataBR, state.hora, pagTxt, $('whats').value.trim()));
   $('btn-whats-oi').href = 'https://wa.me/' + r.whatsapp + '?text=' + msgOi;
+  if (r.paymentUrl) {
+    // Pagamento automático (InfinitePay): guarda os dados da reserva para
+    // a tela de retorno e leva a cliente para a página segura de
+    // pagamento. Sem modal de chave Pix e sem comprovante no WhatsApp.
+    try {
+      sessionStorage.setItem('mirian-pagamento-pendente', JSON.stringify({
+        bookingId: r.bookingId, nome: nomeCli, servico: r.servico, data: state.data, hora: state.hora,
+        pagamento: r.pagamento, preco: r.preco, valorAgora: r.valorAgora, whatsappCliente: $('whats').value.trim(), paymentUrl: r.paymentUrl,
+      }));
+    } catch (e) {}
+    $('fim-titulo').textContent = 'Horário reservado! Falta só o pagamento';
+    $('pag-status').innerHTML = '<p>Você vai para a <b>página segura de pagamento</b> para pagar ' + BRL(r.valorAgora) + ' no Pix ou no cartão. Assim que o pagamento cair, a confirmação é automática. 💛</p>';
+    const btnPagar = $('btn-pagar');
+    btnPagar.href = r.paymentUrl;
+    btnPagar.classList.remove('hidden');
+    window.scrollTo({ top: $('fim').offsetTop - 20, behavior: 'smooth' });
+    setTimeout(() => { location.href = r.paymentUrl; }, 2500);
+    return;
+  }
   if (r.pagamento && r.pagamento.startsWith('pix')) {
     $('pix-texto').innerHTML = `Valor a pagar agora: <b>${BRL(r.valorAgora)}</b><br>Chave Pix: <b>${r.pixKey || 'a confirmar com a Mirian'}</b>`;
     const msgPix = encodeURIComponent(msgConfirmacao('Oi, Mirian!', nomeCli, r.servico, dataBR, state.hora, pagTxt, $('whats').value.trim()) + '\nSegue o comprovante do Pix:');
