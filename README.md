@@ -57,7 +57,9 @@ sistema-vercel/
 - WhatsApp: (79) 99862-8286.
 - Pagamento (a cliente escolhe primeiro): Pix sinal de 50% (sem desconto,
   resto no dia) · Pix integral com 5% de desconto (mostra valor original e
-  valor com desconto) · pagar no dia. No modo festivo, só Pix.
+  valor com desconto) · cartão de crédito (valor cheio, sem desconto, à
+  vista ou parcelado — só aparece com o pagamento automático ligado) ·
+  pagar no dia. No modo festivo, só pagamento antecipado (Pix ou cartão).
 - **Data de início: 25/01/2027** (padrão). Antes dessa data nenhum dia pode
   ser agendado. A Mirian muda a data em Área da Mirian → Configurações →
   "Data de início dos atendimentos", quando confirmar a data exata.
@@ -159,14 +161,20 @@ cliente (Pago / Sinal pago / Pagar no dia / Pendente).
 
 **Faturamento** aqui é o que já foi **recebido de verdade**, pelo estado
 do pagamento de cada reserva: sinal pago conta o valor do sinal, integral
-pago conta o valor com os 5% de desconto, pagar no dia só conta depois de
+pago conta o valor com os 5% de desconto, cartão pago conta o preço
+cheio, pagar no dia só conta depois de
 pago, e reserva não paga ou cancelada conta zero. O valor entra no dia e
 no mês do atendimento, igual à aba Finanças (o "bruto" de lá continua
 sendo o valor cheio agendado — são números diferentes de propósito).
 
 ## Pagamento automático — InfinitePay Checkout Integrado
 
-Com a InfiniteTag e a chave de API salvas em Configurações, a cliente que
+Com a InfiniteTag e a chave de API salvas em Configurações, aparece
+também a opção **Cartão de crédito** entre as formas de pagamento (valor
+cheio, sem o desconto de 5% do Pix; a cliente escolhe à vista ou
+parcelado na página da InfinitePay — débito não é oferecido online). Sem
+a integração configurada, a opção cartão nem aparece para a cliente e o
+servidor recusa esse pagamento. A cliente que
 escolhe Pix (sinal de 50% ou integral) **não vê mais a chave Pix nem
 precisa enviar comprovante**: ao confirmar o agendamento, ela vai para a
 página segura de pagamento da InfinitePay, paga no Pix ou no cartão de
@@ -181,7 +189,8 @@ https://www.infinitepay.io/checkout-documentacao):
 1. O servidor cria o link de pagamento
    (`POST https://api.checkout.infinitepay.io/links`) com o valor exato a
    pagar agora — sinal = 50% do preço cheio, sem desconto; integral =
-   preço já com os 5% de desconto. **Nenhum desconto extra** é aplicado
+   preço já com os 5% de desconto; cartão = preço cheio, sem desconto.
+   **Nenhum desconto extra** é aplicado
    na InfinitePay. O link aceita um pagamento só (`single_payment`).
 2. A InfinitePay avisa o site pelo webhook
    (`/api/infinitepay-webhook`) quando o pagamento é aprovado. Como o
@@ -190,6 +199,13 @@ https://www.infinitepay.io/checkout-documentacao):
    não marca nada.
 3. Se a cliente voltar ao site antes do aviso chegar, a tela de espera
    pergunta ao servidor de 2 em 2 segundos e confirma do mesmo jeito.
+
+**Segurança dos dados do cartão:** número, validade e CVV do cartão
+**nunca** passam pelo site da Mirian — não existe campo de cartão em
+nenhuma tela, nem da cliente nem da admin. A cliente digita os dados do
+cartão só na página hospedada e segura da InfinitePay. O sistema da
+Mirian recebe apenas os metadados da confirmação (pago, valor, parcelas
+e forma de captura) e guarda só isso na reserva.
 
 Segurança da chave: a chave de API fica guardada só no servidor (Vercel
 KV), nunca no código e nunca volta para navegador nenhum — na tela de
