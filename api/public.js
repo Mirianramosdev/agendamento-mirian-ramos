@@ -11,6 +11,12 @@
 //           pessoais na resposta; se ainda não confirmou e vierem os
 //           códigos da InfinitePay, confere direto com ela)
 // POST ?action=book           -> cria a reserva COM BLOQUEIO ATÔMICO DO HORÁRIO
+// POST ?action=pix-novo-codigo -> QR Code Pix expirou: gera outro p/ a mesma reserva
+// Pix dentro do site (Mercado Pago): com o access token cadastrado na
+// admin, a resposta do book traz pixQr (QR Code + copia e cola) e a
+// cliente paga sem sair do site, com confirmação automática (webhook
+// /api/mercadopago-webhook + payment-status conferindo no Mercado Pago).
+// O token NUNCA aparece aqui — a página pública só recebe pixQrAtivo.
 // A chave Pix também é devolvida na resposta do book, depois da reserva criada.
 // Pagamento automático (InfinitePay): se a Mirian cadastrou InfiniteTag +
 // chave de API na área dela, a resposta do book traz paymentUrl e a cliente
@@ -28,7 +34,7 @@ module.exports = async (req, res) => {
 
     if (req.method === 'GET' && action === 'config') {
       const services = (await L.listServices()).filter((s) => s.ativo);
-      return L.send(res, 200, { ok: true, startDate: cfg.startDate, whatsapp: cfg.whatsapp, whatsappDisplay: cfg.whatsappDisplay, address: cfg.address, festiveMode: !!cfg.festiveMode, pixKey: cfg.pixKey || '', pagamentoAutomatico: L.infiniteConfigurado(cfg), services });
+      return L.send(res, 200, { ok: true, startDate: cfg.startDate, whatsapp: cfg.whatsapp, whatsappDisplay: cfg.whatsappDisplay, address: cfg.address, festiveMode: !!cfg.festiveMode, pixKey: cfg.pixKey || '', pagamentoAutomatico: L.infiniteConfigurado(cfg), pixQrAtivo: L.mpConfigurado(cfg), services });
     }
 
     if (req.method === 'GET' && action === 'photos') {
@@ -63,6 +69,15 @@ module.exports = async (req, res) => {
         try {
           const check = await L.verificarPagamentoInfinitePay(cfg, booking, req.query.transaction_nsu, req.query.slug);
           if (check.confirmado) await L.marcarPagoInfinitePay(booking, { ...check.dados, transaction_nsu: req.query.transaction_nsu, invoice_slug: req.query.slug });
+        } catch (e) {}
+      }
+      // Pix dentro do site (Mercado Pago): a tela do QR Code pergunta de
+      // 2 em 2 segundos; se o webhook ainda não chegou, confere o
+      // pagamento direto no Mercado Pago e confirma na hora.
+      if (!booking.pago && booking.mpPaymentId && L.mpConfigurado(cfg)) {
+        try {
+          const check = await L.verificarPagamentoMercadoPago(cfg, booking);
+          if (check.confirmado) await L.marcarPagoMercadoPago(booking, booking.mpPaymentId);
         } catch (e) {}
       }
       // Resposta enxuta, sem nome/telefone/nascimento da cliente.
@@ -117,18 +132,52 @@ module.exports = async (req, res) => {
       // 2,5 s: se falhar ou demorar, a reserva já está salva e a resposta
       // não espera — o agendamento nunca falha por causa da notificação.
       try { await Promise.race([L.notifyBooking(booking), new Promise((r) => setTimeout(r, 2500))]); } catch (e) {}
-      // Pagamento automático (InfinitePay): cria o link de pagamento do
-      // sinal/integral e devolve a URL para a cliente pagar no Pix ou no
-      // cartão. Se não estiver configurado ou a criação falhar, paymentUrl
-      // vem vazio e a página usa o fluxo de sempre (chave Pix + WhatsApp).
+      // Pix dentro do site (Mercado Pago): com o access token cadastrado,
+      // o Pix (sinal ou integral, inclusive no modo festivo) gera o QR
+      // Code dinâmico aqui mesmo — a cliente paga sem sair do site e a
+      // confirmação chega sozinha (webhook + conferência na tela do QR).
+      // Se a criação do QR falhar, cai para o link da InfinitePay (se
+      // configurado) e, por último, para a chave Pix + comprovante.
+      // Cartão de crédito continua sempre no checkout da InfinitePay.
       let paymentUrl = '';
-      if ((b.pagamento === 'pix_sinal' || b.pagamento === 'pix_integral' || b.pagamento === 'cartao_integral') && L.infiniteConfigurado(cfg)) {
+      let pixQr = null;
+      const ehPix = b.pagamento === 'pix_sinal' || b.pagamento === 'pix_integral';
+      if (ehPix && L.mpConfigurado(cfg)) {
+        try {
+          pixQr = await L.criarPixMercadoPago(cfg, booking, L.originFromReq(req));
+          if (pixQr) {
+            booking.mpPaymentId = pixQr.paymentId;
+            booking.mpExpiraEm = pixQr.expiraEm;
+            await L.saveBooking(booking);
+          }
+        } catch (e) { pixQr = null; }
+      }
+      if (!pixQr && (ehPix || b.pagamento === 'cartao_integral') && L.infiniteConfigurado(cfg)) {
         try {
           paymentUrl = await L.criarLinkInfinitePay(cfg, booking, L.originFromReq(req));
           if (paymentUrl) { booking.paymentLink = paymentUrl; await L.saveBooking(booking); }
         } catch (e) { paymentUrl = ''; }
       }
-      return L.send(res, 200, { ok: true, bookingId: id, servico: svc.nome, preco, valorAgora, pagamento: b.pagamento, pixKey: cfg.pixKey || '', paymentUrl, calendarOk, whatsapp: cfg.whatsapp });
+      return L.send(res, 200, { ok: true, bookingId: id, servico: svc.nome, preco, valorAgora, pagamento: b.pagamento, pixKey: cfg.pixKey || '', paymentUrl, pixQr, calendarOk, whatsapp: cfg.whatsapp });
+    }
+
+    // QR Code expirou sem pagamento: gera um código novo para a MESMA
+    // reserva (mesmo valor, calculado no servidor). O id da reserva é
+    // aleatório e só a cliente que reservou o conhece.
+    if (req.method === 'POST' && action === 'pix-novo-codigo') {
+      const b = L.readBody(req);
+      const booking = await L.getBooking(String(b.bookingId || ''));
+      if (!booking || booking.cancelado) return L.send(res, 404, { ok: false, error: 'Reserva não encontrada.' });
+      if (booking.pago) return L.send(res, 200, { ok: true, pago: true });
+      if (booking.pagamento !== 'pix_sinal' && booking.pagamento !== 'pix_integral')
+        return L.send(res, 400, { ok: false, error: 'Esta reserva não é de Pix.' });
+      if (!L.mpConfigurado(cfg)) return L.send(res, 400, { ok: false, error: 'Pix dentro do site indisponível no momento.' });
+      const pixQr = await L.criarPixMercadoPago(cfg, booking, L.originFromReq(req));
+      if (!pixQr) return L.send(res, 502, { ok: false, error: 'Não foi possível gerar um novo código agora. Tente de novo em instantes.' });
+      booking.mpPaymentId = pixQr.paymentId;
+      booking.mpExpiraEm = pixQr.expiraEm;
+      await L.saveBooking(booking);
+      return L.send(res, 200, { ok: true, pago: false, pixQr, valorAgora: booking.valorAgora });
     }
 
     return L.send(res, 404, { ok: false, error: 'Ação desconhecida.' });

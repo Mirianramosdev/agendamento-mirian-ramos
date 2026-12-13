@@ -6,7 +6,8 @@
 // cancel-booking, delete-booking, delete-client, retry-calendar, admin-book,
 // clients, report, finance, add-expense, expenses, stock, stock-save, stock-delete,
 // services, service-save, get-config, set-config, set-infinitepay,
-// remove-infinitepay-key, test-infinitepay, upload-photo
+// remove-infinitepay-key, test-infinitepay, set-mercadopago,
+// remove-mercadopago-token, test-mercadopago, upload-photo
 // GET ?action=status -> { hasPassword }
 const L = require('./_lib');
 const { put } = require('@vercel/blob');
@@ -229,17 +230,21 @@ module.exports = async (req, res) => {
       await L.kv.set('services', list); return L.send(res, 200, { ok: true });
     }
     if (action === 'get-config') {
-      // A chave de API da InfinitePay NUNCA volta para o navegador, nem
-      // para a própria Mirian: a tela só sabe se existe uma chave salva.
-      const { infiniteApiKey, ...configSegura } = cfg;
-      return L.send(res, 200, { ok: true, config: { ...configSegura, infiniteApiKeySalva: !!String(infiniteApiKey || '').trim(), infiniteApiKeyMascarada: infiniteApiKey ? '••••••••' : '' } });
+      // A chave de API da InfinitePay e o access token do Mercado Pago
+      // NUNCA voltam para o navegador, nem para a própria Mirian: a
+      // tela só sabe se existe um salvo (••••).
+      const { infiniteApiKey, mpAccessToken, ...configSegura } = cfg;
+      return L.send(res, 200, { ok: true, config: { ...configSegura, infiniteApiKeySalva: !!String(infiniteApiKey || '').trim(), infiniteApiKeyMascarada: infiniteApiKey ? '••••••••' : '', mpAccessTokenSalvo: !!String(mpAccessToken || '').trim(), mpAccessTokenMascarado: mpAccessToken ? '••••••••' : '', pixQrAtivo: L.mpConfigurado(cfg) } });
     }
     if (action === 'set-config') {
-      // infiniteApiKey NÃO entra aqui de propósito: ela só é salva pela
-      // ação set-infinitepay, que trata o campo vazio como "manter a atual".
-      const allowed = ['startDate', 'whatsapp', 'whatsappDisplay', 'address', 'calendarId', 'timePercent', 'festiveMode', 'pixKey', 'infiniteTag'];
+      // infiniteApiKey e mpAccessToken NÃO entram aqui de propósito:
+      // eles só são salvos pelas ações set-infinitepay/set-mercadopago,
+      // que tratam o campo vazio como "manter o atual".
+      const allowed = ['startDate', 'whatsapp', 'whatsappDisplay', 'address', 'calendarId', 'timePercent', 'festiveMode', 'pixKey', 'infiniteTag', 'mpPayerEmail'];
       if (!allowed.includes(body.key)) return L.send(res, 400, { ok: false, error: 'Configuração não permitida.' });
       if (body.key === 'startDate' && !/^\d{4}-\d{2}-\d{2}$/.test(String(body.value))) return L.send(res, 400, { ok: false, error: 'Data inválida (AAAA-MM-DD).' });
+      if (body.key === 'mpPayerEmail' && String(body.value || '').trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(body.value).trim()))
+        return L.send(res, 400, { ok: false, error: 'E-mail do studio inválido.' });
       await L.setConfig(body.key, body.value); return L.send(res, 200, { ok: true });
     }
     // Pagamento automático (InfinitePay): ela cola a InfiniteTag e a chave
@@ -273,6 +278,42 @@ module.exports = async (req, res) => {
       if (url) return L.send(res, 200, { ok: true, sucesso: true, paymentUrl: url, infiniteUltimoErro: '', infiniteUltimoErroEm: '', mensagem: 'Conexão com a InfinitePay funcionando! O link de teste de R$ 1,00 foi criado (não precisa pagar).' });
       const atual = await L.getConfig();
       return L.send(res, 200, { ok: true, sucesso: false, infiniteUltimoErro: atual.infiniteUltimoErro || erro, infiniteUltimoErroEm: atual.infiniteUltimoErroEm || '', mensagem: 'A InfinitePay recusou a criação do link de teste: ' + (erro || 'erro desconhecido') + '. Confira se a InfiniteTag é exatamente a da conta onde a chave foi criada e se o Checkout Integrado está ligado no aplicativo da InfinitePay.' });
+    }
+    // Pix dentro do site (Mercado Pago): ela cola o access token aqui,
+    // dentro da área com senha. Campo do token vazio = manter o já
+    // salvo (para ela poder trocar só o e-mail do studio).
+    if (action === 'set-mercadopago') {
+      const token = String(body.mpAccessToken || '').trim();
+      const email = String(body.mpPayerEmail || '').trim();
+      if (token && !/^(APP_USR|TEST)-/.test(token))
+        return L.send(res, 400, { ok: false, error: 'Esse token não parece ser do Mercado Pago (ele começa com APP_USR-). Confira em Suas integrações → Credenciais de produção e cole de novo.' });
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+        return L.send(res, 400, { ok: false, error: 'E-mail do studio inválido.' });
+      if (token) await L.setConfig('mpAccessToken', token);
+      await L.setConfig('mpPayerEmail', email);
+      // Token novo: o erro antigo não vale mais, limpa o diagnóstico.
+      await L.setConfig('mpUltimoErro', '');
+      await L.setConfig('mpUltimoErroEm', '');
+      const atual = await L.getConfig();
+      return L.send(res, 200, { ok: true, mpAccessTokenSalvo: !!String(atual.mpAccessToken || '').trim(), mpPayerEmail: email, pixQrAtivo: L.mpConfigurado(atual), mpUltimoErro: '', mpUltimoErroEm: '' });
+    }
+    if (action === 'remove-mercadopago-token') {
+      await L.setConfig('mpAccessToken', '');
+      await L.setConfig('mpUltimoErro', '');
+      await L.setConfig('mpUltimoErroEm', '');
+      return L.send(res, 200, { ok: true, mpAccessTokenSalvo: false, pixQrAtivo: false, mpUltimoErro: '', mpUltimoErroEm: '' });
+    }
+    // Teste de conexão com o Mercado Pago: pergunta quem é a dona do
+    // token (GET /users/me), sem criar cobrança. Devolve apelido e
+    // e-mail mascarado da conta — nunca o token.
+    if (action === 'test-mercadopago') {
+      if (!L.mpConfigurado(cfg))
+        return L.send(res, 400, { ok: false, error: 'Cole o access token do Mercado Pago e salve antes de testar.' });
+      const r = await L.testarConexaoMercadoPago(cfg);
+      const atual = await L.getConfig();
+      if (r.sucesso)
+        return L.send(res, 200, { ok: true, sucesso: true, mpUltimoErro: '', mpUltimoErroEm: '', mensagem: 'Conexão com o Mercado Pago funcionando!' + (r.apelido ? ' Conta: ' + r.apelido : '') + (r.emailMascarado ? ' (' + r.emailMascarado + ')' : '') + '. O Pix com QR Code dentro do site está ligado.' });
+      return L.send(res, 200, { ok: true, sucesso: false, mpUltimoErro: atual.mpUltimoErro || r.erro, mpUltimoErroEm: atual.mpUltimoErroEm || '', mensagem: 'O Mercado Pago recusou o teste: ' + (r.erro || 'erro desconhecido') + '. Confira se o access token é o de produção (começa com APP_USR-) da sua conta e se as chaves Pix estão cadastradas nela.' });
     }
     if (action === 'upload-photo') {
       // body: { servicoId, fileName, contentType, base64 } — foto do trabalho dela

@@ -27,6 +27,17 @@ const DEFAULT_CONFIG = {
   // criado com sucesso ou quando ela salva tag/chave de novo.
   infiniteUltimoErro: '',
   infiniteUltimoErroEm: '',
+  // Pix dentro do site (Mercado Pago): ela cola o access token nas
+  // Configurações da área dela. O token fica só no servidor (KV) e
+  // NUNCA é devolvido para navegador nenhum — nem para a página
+  // pública (que só recebe pixQrAtivo sim/não), nem para a admin
+  // (lá só aparece "salvo ••••"). mpPayerEmail é o e-mail do studio
+  // usado como pagador na cobrança Pix, para a cliente não precisar
+  // informar e-mail nem CPF.
+  mpAccessToken: '',
+  mpPayerEmail: '',
+  mpUltimoErro: '',
+  mpUltimoErroEm: '',
 };
 
 const SERVICES_SEED = [
@@ -471,15 +482,16 @@ async function verificarPagamentoInfinitePay(cfg, booking, transactionNsu, slug)
 }
 // Marca a reserva como paga (idempotente: webhook repetido não muda nada
 // nem avisa a Mirian duas vezes). Devolve true só na primeira confirmação.
-async function marcarPagoInfinitePay(booking, info) {
-  if (booking.pago && booking.pagoVia === 'infinitepay') return false;
+async function marcarPagoGenerico(booking, via, info) {
+  if (booking.pago) return false;
   booking.pago = true;
-  booking.pagoVia = 'infinitepay';
+  booking.pagoVia = via;
   booking.pagoEm = new Date().toISOString();
   if (info) {
     if (info.capture_method) booking.captureMethod = info.capture_method;
     if (info.transaction_nsu) booking.transactionNsu = String(info.transaction_nsu);
     if (info.invoice_slug || info.slug) booking.invoiceSlug = String(info.invoice_slug || info.slug);
+    if (info.mpPaymentId) booking.mpPaymentId = String(info.mpPaymentId);
   }
   await saveBooking(booking);
   try {
@@ -492,10 +504,172 @@ async function marcarPagoInfinitePay(booking, info) {
   } catch (e) {}
   return true;
 }
+async function marcarPagoInfinitePay(booking, info) {
+  return marcarPagoGenerico(booking, 'infinitepay', info);
+}
+// ---- Pix dentro do site: Mercado Pago (QR Code dinâmico) ----
+// Decisão da Mirian (2026-12-13): Pix igual aos outros sites — QR Code
+// dinâmico + copia e cola DENTRO do site dela, timer contando e
+// confirmação automática em tempo real, sem redirecionar para checkout
+// e sem a cliente preencher nome/telefone/e-mail de novo. O cartão de
+// crédito continua na página hospedada da InfinitePay (acima).
+// Documentação oficial: https://www.mercadopago.com.br/developers/pt/docs/checkout-api/integration-configuration/integrate-with-pix
+// - Criar cobrança: POST https://api.mercadopago.com/v1/payments
+//   { transaction_amount, description, payment_method_id: 'pix',
+//     external_reference, notification_url, date_of_expiration,
+//     payer: { email, first_name, last_name } }
+//   Headers: Authorization: Bearer <access token> (só no servidor) e
+//   X-Idempotency-Key (evita cobrança duplicada em reenvio).
+//   Resposta pendente com point_of_interaction.transaction_data:
+//   qr_code (copia e cola), qr_code_base64 (imagem), ticket_url.
+// - Confirmar: GET https://api.mercadopago.com/v1/payments/{id}
+//   status 'approved'. O webhook (notification_url) é só um aviso:
+//   nunca marcamos pago só pelo aviso — sempre conferimos o pagamento
+//   direto na API, com external_reference e valor batendo.
+// A cliente NÃO informa e-mail nem CPF: o pagador usa o e-mail do
+// studio (Configurações) ou um endereço neutro do domínio do site, e
+// o nome que ela já preencheu no agendamento.
+const MP_API = 'https://api.mercadopago.com';
+const MP_EXPIRACAO_MIN = 30; // validade do QR Code mostrada no timer
+function mpConfigurado(cfg) { return !!String((cfg && cfg.mpAccessToken) || '').trim(); }
+async function mpFetch(cfg, caminho, opts) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const headers = { Authorization: 'Bearer ' + String(cfg.mpAccessToken || '').trim(), 'Content-Type': 'application/json', ...((opts && opts.headers) || {}) };
+    const r = await fetch(MP_API + caminho, { method: (opts && opts.method) || 'GET', headers, body: opts && opts.body ? JSON.stringify(opts.body) : undefined, signal: ctrl.signal });
+    const texto = await r.text().catch(() => '');
+    let data = null;
+    try { data = JSON.parse(texto); } catch (e) { data = null; }
+    return { status: r.status, data, texto };
+  } finally { clearTimeout(timer); }
+}
+// Mensagem de erro do Mercado Pago em texto curto e seguro para guardar
+// e mostrar na área da Mirian. NUNCA inclui o access token.
+function mensagemErroMP(status, data, texto) {
+  let detalhe = '';
+  if (data && typeof data === 'object') {
+    detalhe = data.message || data.error || '';
+    if (Array.isArray(data.cause) && data.cause.length) {
+      const causas = data.cause.map((c) => (c && (c.description || c.code)) || '').filter(Boolean).join('; ');
+      if (causas) detalhe = (detalhe ? detalhe + ' — ' : '') + causas;
+    }
+  } else if (texto) detalhe = texto;
+  detalhe = String(detalhe || '').replace(/(APP_USR|TEST)-[A-Za-z0-9_-]+/g, '$1-••••').replace(/\s+/g, ' ').trim().slice(0, 300);
+  return 'HTTP ' + status + (detalhe ? ' — ' + detalhe : ' — sem mensagem do Mercado Pago');
+}
+async function registrarErroMP(mensagem) {
+  try { await kv.hset('config', { mpUltimoErro: String(mensagem || '').slice(0, 400), mpUltimoErroEm: new Date().toISOString() }); } catch (e) {}
+}
+async function limparErroMP() {
+  try { await kv.hset('config', { mpUltimoErro: '', mpUltimoErroEm: '' }); } catch (e) {}
+}
+function emailPagadorMP(cfg, origin) {
+  const email = String((cfg && cfg.mpPayerEmail) || '').trim();
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return email;
+  let host = 'agendamento-mirian-ramos.vercel.app';
+  try { host = new URL(origin).host || host; } catch (e) {}
+  return 'agendamento@' + host;
+}
+// Cria a cobrança Pix da reserva e devolve os dados do QR Code, ou null
+// se algo falhar (aí o fluxo cai para o link da InfinitePay, se houver,
+// ou para a chave Pix + comprovante — a reserva nunca se perde).
+// Valor EXATO que a cliente deve pagar agora: sinal = 50% do preço
+// cheio, sem desconto; integral = preço já com os 5% de desconto.
+async function criarPixMercadoPago(cfg, booking, origin) {
+  const partesNome = String(booking.nome || '').trim().split(/\s+/);
+  const expiraEm = new Date(Date.now() + MP_EXPIRACAO_MIN * 60 * 1000);
+  const payload = {
+    transaction_amount: money(booking.valorAgora),
+    description: booking.servico + (booking.pagamento === 'pix_sinal' ? ' — sinal de 50%' : ' — pagamento integral') + ' — Mirian Ramos Nail Design',
+    payment_method_id: 'pix',
+    external_reference: booking.id,
+    notification_url: origin + '/api/mercadopago-webhook',
+    date_of_expiration: expiraEm.toISOString(),
+    payer: {
+      email: emailPagadorMP(cfg, origin),
+      first_name: partesNome[0] || 'Cliente',
+      last_name: partesNome.slice(1).join(' ') || 'Mirian Ramos',
+    },
+  };
+  try {
+    const { status, data, texto } = await mpFetch(cfg, '/v1/payments', {
+      method: 'POST',
+      headers: { 'X-Idempotency-Key': booking.id + '-' + uid() },
+      body: payload,
+    });
+    const td = data && data.point_of_interaction && data.point_of_interaction.transaction_data;
+    if (status >= 200 && status < 300 && data && data.id && td && td.qr_code) {
+      await limparErroMP();
+      return {
+        paymentId: String(data.id),
+        qrCode: td.qr_code,
+        qrCodeBase64: td.qr_code_base64 || '',
+        ticketUrl: td.ticket_url || '',
+        expiraEm: data.date_of_expiration || expiraEm.toISOString(),
+      };
+    }
+    await registrarErroMP(status >= 200 && status < 300
+      ? 'HTTP ' + status + ' — o Mercado Pago respondeu sem o QR Code'
+      : mensagemErroMP(status, data, texto));
+    return null;
+  } catch (e) {
+    await registrarErroMP('Sem resposta do Mercado Pago (' + (e && e.name === 'AbortError' ? 'tempo esgotado' : 'falha de rede') + ')');
+    return null;
+  }
+}
+// Busca um pagamento no Mercado Pago (usado pelo webhook e pela tela da
+// cliente). Devolve { status, data } ou null em falha de rede.
+async function buscarPagamentoMP(cfg, paymentId) {
+  try {
+    const { status, data } = await mpFetch(cfg, '/v1/payments/' + encodeURIComponent(String(paymentId)));
+    return { status, data };
+  } catch (e) { return null; }
+}
+// Confere se um pagamento do Mercado Pago aprova ESTA reserva: status
+// approved, external_reference igual ao id da reserva e valor igual ao
+// esperado (em centavos). Qualquer divergência = não confirma.
+function pagamentoMPConfirma(booking, data) {
+  if (!data || typeof data !== 'object') return false;
+  if (String(data.external_reference || '') !== booking.id) return false;
+  const esperadoCentavos = Math.round(money(booking.valorAgora) * 100);
+  if (Math.round(Number(data.transaction_amount || 0) * 100) !== esperadoCentavos) return false;
+  return data.status === 'approved';
+}
+async function verificarPagamentoMercadoPago(cfg, booking) {
+  if (!booking.mpPaymentId) return { confirmado: false, erro: true };
+  const r = await buscarPagamentoMP(cfg, booking.mpPaymentId);
+  if (!r || r.status < 200 || r.status >= 300 || !r.data) return { confirmado: false, erro: true };
+  return { confirmado: pagamentoMPConfirma(booking, r.data), erro: false, dados: r.data, statusPagamento: r.data.status || '' };
+}
+async function marcarPagoMercadoPago(booking, paymentId) {
+  return marcarPagoGenerico(booking, 'mercadopago', { capture_method: 'pix', mpPaymentId: paymentId || booking.mpPaymentId });
+}
+// Teste de conexão da área da Mirian: pergunta ao Mercado Pago quem é a
+// dona do token (GET /users/me), sem criar cobrança nenhuma. Devolve o
+// apelido e o e-mail mascarado da conta — nunca o token.
+async function testarConexaoMercadoPago(cfg) {
+  try {
+    const { status, data, texto } = await mpFetch(cfg, '/users/me');
+    if (status >= 200 && status < 300 && data && data.id) {
+      await limparErroMP();
+      const email = String(data.email || '');
+      const emailMascarado = email.includes('@') ? email[0] + '•••@' + email.split('@')[1] : '';
+      return { sucesso: true, apelido: String(data.nickname || ''), emailMascarado, erro: '' };
+    }
+    const erro = mensagemErroMP(status, data, texto);
+    await registrarErroMP(erro);
+    return { sucesso: false, apelido: '', emailMascarado: '', erro };
+  } catch (e) {
+    const erro = 'Sem resposta do Mercado Pago (' + (e && e.name === 'AbortError' ? 'tempo esgotado' : 'falha de rede') + ')';
+    await registrarErroMP(erro);
+    return { sucesso: false, apelido: '', emailMascarado: '', erro };
+  }
+}
 function originFromReq(req) {
   const host = (req.headers && (req.headers['x-forwarded-host'] || req.headers.host)) || '';
   const proto = (req.headers && req.headers['x-forwarded-proto']) || 'https';
   return host ? proto + '://' + host : 'https://agendamento-mirian-ramos.vercel.app';
 }
 
-module.exports = { kv, DEFAULT_CONFIG, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, cuiabaTodayStr, cuiabaDataExtenso, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking, PAGAMENTO_LABEL, valorRecebido, statusPagamento, dashboardData, infiniteTagLimpa, infiniteConfigurado, criarLinkInfinitePay, testarConexaoInfinitePay, verificarPagamentoInfinitePay, marcarPagoInfinitePay, originFromReq };
+module.exports = { kv, DEFAULT_CONFIG, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, cuiabaTodayStr, cuiabaDataExtenso, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking, PAGAMENTO_LABEL, valorRecebido, statusPagamento, dashboardData, infiniteTagLimpa, infiniteConfigurado, criarLinkInfinitePay, testarConexaoInfinitePay, verificarPagamentoInfinitePay, marcarPagoInfinitePay, mpConfigurado, criarPixMercadoPago, buscarPagamentoMP, pagamentoMPConfirma, verificarPagamentoMercadoPago, marcarPagoMercadoPago, testarConexaoMercadoPago, originFromReq };
