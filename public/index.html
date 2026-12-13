@@ -56,7 +56,7 @@
     <p class="step-sub">Preciso dessas informações para reservar o seu horário.</p>
     <div class="fields">
       <div class="field"><label for="nome">Nome completo <span style="color:var(--gold)">*</span></label><input id="nome" autocomplete="name" placeholder="Seu nome e sobrenome"></div>
-      <div class="field"><label for="whats">Telefone / WhatsApp <span style="color:var(--gold)">*</span></label><input id="whats" inputmode="tel" autocomplete="tel" placeholder="(79) 99862-8286"></div>
+      <div class="field"><label for="whats">Telefone / WhatsApp <span style="color:var(--gold)">*</span></label><input id="whats" inputmode="tel" autocomplete="tel" placeholder="(65) 99999-9999"></div>
       <div class="field"><label for="nasc">Data de nascimento <span style="color:var(--gold)">*</span></label><input id="nasc" type="date" autocomplete="bday"><p class="hint">Informação pedida pela Mirian na confirmação do agendamento pelo WhatsApp.</p></div>
     </div>
     <label style="font-weight:400;font-size:14px"><input type="checkbox" id="lgpd" style="width:auto"> Autorizo o uso dos meus dados (nome, WhatsApp e data de nascimento) só para este agendamento e para a Mirian entrar em contato comigo sobre ele. *</label>
@@ -79,14 +79,28 @@
   </section>
 
   <section class="card hidden" id="fim"><h2 id="fim-titulo">Agendamento confirmado!</h2>
-    <div id="fim-texto"></div>
+    <div id="fim-texto" class="fim-resumo"></div>
+    <!-- Espera da confirmação do pagamento: só timer + uma frase.
+         Alerta de WhatsApp, fidelidade e download só aparecem depois
+         do "Pagamento confirmado!" (bloco #fim-extras). -->
+    <div id="pag-espera" class="pag-espera hidden" role="status" aria-live="polite">
+      <div class="pag-spinner" aria-hidden="true"></div>
+      <div class="pag-timer" id="pag-timer">00:00</div>
+      <p class="pag-espera-txt">Seu horário está reservado. Assim que o pagamento for confirmado, esta tela atualiza sozinha.</p>
+    </div>
     <div id="pag-status"></div>
     <a id="btn-pagar" href="#" class="hidden"><button class="whats">Pagar agora no Pix ou cartão</button></a>
-    <div class="alerta-whats"><b>⚠ Salve o contato da Mirian no seu celular e mande um Oi no WhatsApp dela para confirmar a sua reserva.</b></div>
-    <a id="btn-whats-oi" href="#" target="_blank" rel="noopener"><button class="whats">Mandar Oi no WhatsApp da Mirian</button></a>
-    <p><b>Cartão fidelidade:</b> cada reserva finalizada preenche 1 passo. A cada 8 manutenções, você ganha 1 manutenção grátis. Depois de 3 serviços com a Mirian, você já é cliente fidelizada.</p>
-    <a id="btn-whats" href="#" target="_blank" rel="noopener"><button>Confirmar no WhatsApp da Mirian</button></a>
-    <button class="sec" id="baixar-confirmacao">Baixar confirmação / comprovante</button>
+    <!-- Contato opcional: com checkout/pagar no dia a confirmação é do
+         próprio sistema — este botão é só para quem quiser falar com a
+         Mirian, nunca uma etapa obrigatória de confirmação. -->
+    <a id="btn-whats-opcional" href="#" target="_blank" rel="noopener" class="hidden"><button class="sec">Falar com a Mirian no WhatsApp</button></a>
+    <div id="fim-extras">
+      <div class="alerta-whats" id="alerta-whats-fim"><b>⚠ Salve o contato da Mirian no seu celular e mande um Oi no WhatsApp dela para confirmar a sua reserva.</b></div>
+      <a id="btn-whats-oi" href="#" target="_blank" rel="noopener"><button class="whats">Mandar Oi no WhatsApp da Mirian</button></a>
+      <p><b>Cartão fidelidade:</b> cada reserva finalizada preenche 1 passo. A cada 8 manutenções, você ganha 1 manutenção grátis. Depois de 3 serviços com a Mirian, você já é cliente fidelizada.</p>
+      <a id="btn-whats" href="#" target="_blank" rel="noopener"><button>Confirmar no WhatsApp da Mirian</button></a>
+      <button class="sec" id="baixar-confirmacao">Baixar confirmação / comprovante</button>
+    </div>
   </section>
 </main>
 <footer>
