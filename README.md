@@ -147,6 +147,10 @@ agente (ou ela) publicar depois.
   em "Desbloquear" na lista.
 - **Fotos**: Procedimentos → escolher o procedimento e enviar a foto do
   trabalho dela. Começa sem foto.
+- **Pix dentro do site (Mercado Pago)**: Configurações → "Pix dentro do
+  site (Mercado Pago)" → colar o access token de produção (começa com
+  `APP_USR-`, em Suas integrações → Credenciais de produção no Mercado
+  Pago) e salvar. Ver seção própria abaixo.
 - **Pagamento automático (InfinitePay)**: Configurações → "Pagamento
   automático (InfinitePay)" → colar a InfiniteTag (sem o $) e a chave de
   API (começa com `inchk_`) e salvar. Ver seção própria abaixo.
@@ -167,6 +171,69 @@ pago, e reserva não paga ou cancelada conta zero. O valor entra no dia e
 no mês do atendimento, igual à aba Finanças (o "bruto" de lá continua
 sendo o valor cheio agendado — são números diferentes de propósito).
 
+## Pix dentro do site — Mercado Pago (QR Code dinâmico)
+
+Decisão da Mirian (2026-12-13): o Pix funciona igual aos outros sites —
+**QR Code dinâmico + copia e cola dentro do próprio site**, timer de
+validade contando e confirmação automática em tempo real, sem
+redirecionar para checkout e sem a cliente preencher nome, telefone e
+e-mail de novo. O **cartão de crédito continua na InfinitePay** (seção
+abaixo).
+
+Com o access token do Mercado Pago salvo em Configurações → "Pix dentro
+do site (Mercado Pago)", a cliente que escolhe Pix (sinal de 50% ou
+integral, inclusive no modo festivo) toca em **"Confirmar e pagar"** e
+cai na tela **"Pague com Pix"**: valor, QR Code, código copia e cola com
+botão de copiar e timer contando a validade (30 minutos). Ela paga no
+aplicativo do banco e a tela vira **"Pagamento confirmado! 🎉"** sozinha
+— sem enviar comprovante e sem mandar mensagem no WhatsApp para
+confirmar (fica só um botão discreto e opcional de contato depois de
+pago). Se o código expirar sem pagamento, o botão **"Gerar novo
+código"** cria outro QR para a mesma reserva. A Mirian recebe a
+notificação "Pagamento confirmado" e a reserva aparece paga no
+dashboard e nos agendamentos, sem marcar nada na mão.
+
+Como funciona por dentro (documentação oficial:
+https://www.mercadopago.com.br/developers/pt/docs/checkout-api/integration-configuration/integrate-with-pix):
+
+1. O servidor cria a cobrança (`POST https://api.mercadopago.com/v1/payments`,
+   `payment_method_id: "pix"`, `X-Idempotency-Key`) com o valor exato a
+   pagar agora — sinal = 50% do preço cheio, sem desconto; integral =
+   preço já com os 5% de desconto — `external_reference` = id da reserva,
+   `notification_url` = `/api/mercadopago-webhook` e validade de
+   30 minutos (`date_of_expiration`). A resposta traz
+   `point_of_interaction.transaction_data.qr_code` (copia e cola) e
+   `qr_code_base64` (imagem do QR Code).
+2. A cliente **não informa e-mail nem CPF**: o pagador usa o e-mail do
+   studio (campo opcional nas Configurações; sem ele, um endereço neutro
+   do domínio do site) e o nome que ela já preencheu no agendamento.
+3. Confirmação: o Mercado Pago avisa pelo webhook e a tela do QR Code
+   pergunta ao servidor a cada 2 segundos. Nos dois caminhos, o servidor
+   **busca o pagamento direto na API** (`GET /v1/payments/{id}`) e só
+   marca pago se `status` for `approved`, o `external_reference` for o
+   id da reserva e o valor bater — aviso falso não marca nada, e aviso
+   repetido é idempotente.
+
+Segurança do token: o access token fica guardado só no servidor (Vercel
+KV), nunca no código e nunca volta para navegador nenhum — a página
+pública só recebe `pixQrAtivo` (sim/não) e nas Configurações ele só
+aparece como "token salvo ••••". Salvar com o campo vazio mantém o token
+guardado; "Remover o token salvo" desliga o Pix dentro do site. O botão
+**"Testar conexão"** pergunta ao Mercado Pago quem é a dona do token
+(`GET /users/me`, sem criar cobrança) e mostra apelido e e-mail
+mascarado da conta. Se a geração do QR Code falhar, o último erro fica
+guardado e aparece nas Configurações (sem o token).
+
+Pré-requisito na conta dela: chaves Pix cadastradas no Mercado Pago.
+
+**Fallbacks**: sem token salvo, o Pix volta para o checkout da
+InfinitePay; se a geração do QR Code falhar com o token salvo, cai para
+o link da InfinitePay (se configurado) e, por último, para a chave Pix
++ comprovante no WhatsApp. A reserva nunca se perde e o "pagar no dia"
+nunca muda. Observação: o Pix pelo Mercado Pago tem a taxa da conta
+dela no Mercado Pago (no InfinitePay o Pix era taxa zero) — é o preço
+de pagar dentro do site, sem redirect.
+
 ## Pagamento automático — InfinitePay Checkout Integrado
 
 Com a InfiniteTag e a chave de API salvas em Configurações, aparece
@@ -176,10 +243,11 @@ parcelado na página da InfinitePay — débito não é oferecido online). Sem
 a integração configurada, a opção cartão nem aparece para a cliente e o
 servidor recusa esse pagamento. A cliente que
 escolhe Pix (sinal de 50% ou integral) **não vê mais a chave Pix nem
-precisa enviar comprovante**: ao confirmar o agendamento, ela vai para a
-página segura de pagamento da InfinitePay, paga no Pix ou no cartão de
-crédito, e volta para o site, que mostra a tela de espera e confirma o
-pagamento sozinho. A Mirian recebe uma notificação "Pagamento confirmado"
+precisa enviar comprovante**: com o Mercado Pago configurado, ela paga
+pelo QR Code dentro do site (seção acima); sem ele, ao confirmar o
+agendamento ela vai para a página segura de pagamento da InfinitePay,
+paga no Pix ou no cartão de crédito, e volta para o site, que mostra a
+tela de espera e confirma o pagamento sozinho. A Mirian recebe uma notificação "Pagamento confirmado"
 no celular e a reserva já aparece como paga no dashboard e nos
 agendamentos. Isso acaba com o risco de comprovante falso.
 
