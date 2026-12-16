@@ -35,8 +35,8 @@ main{max-width:880px;margin:0 auto;padding:0 18px 56px}
 
 /* ---------- header / logomarca ---------- */
 header.top,header{text-align:center;padding:28px 18px 6px;background:linear-gradient(180deg,#e9dfc9,#f1e7c8);border-bottom:2px solid var(--gold-bright)}
-.logo-img{display:block;margin:0 auto;width:min(320px,78vw);height:auto}
-.logo img{display:block;margin:0 auto;width:min(320px,78vw);height:auto}
+.logo-img{display:block;margin:0 auto;width:min(400px,86vw);height:auto}
+.logo img{display:block;margin:0 auto;width:min(400px,86vw);height:auto}
 .tagline{
   font-family:Georgia,"Times New Roman",serif;font-style:italic;font-size:1.35rem;
   color:var(--olive-dark);margin:2px 0 0;
