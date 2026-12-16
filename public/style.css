@@ -41,7 +41,7 @@ header.top,header{text-align:center;padding:28px 18px 6px;background:linear-grad
   font-family:Georgia,"Times New Roman",serif;font-style:italic;font-size:1.35rem;
   color:var(--olive-dark);margin:2px 0 0;
 }
-.intro{max-width:560px;margin:22px auto 0;color:var(--muted);font-size:1rem}
+.intro{max-width:560px;margin:44px auto 0;color:var(--muted);font-size:1rem}
 .info-row{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:18px auto 0;max-width:680px}
 .info-chip{
   background:var(--surface);border:1px solid var(--border);border-radius:999px;

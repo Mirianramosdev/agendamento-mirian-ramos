@@ -12,7 +12,7 @@
 // - Ao publicar uma mudança grande, troque o número do CACHE abaixo
 //   para apagar as cópias antigas dos celulares.
 const CACHE = 'mirian-ramos-v3';
-const SHELL = ['/', '/admin', '/index.html', '/admin.html', '/style.css', '/client.js', '/admin.js', '/logo.png', '/manifest.json', '/icons/icon-192.png', '/icons/icon-512.png'];
+const SHELL = ['/', '/admin', '/index.html', '/admin.html', '/style.css', '/client.js', '/admin.js', '/logo.png', '/manifest.json', '/icons/icon-192.png?v=2', '/icons/icon-512.png?v=2'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {}));
@@ -66,8 +66,8 @@ self.addEventListener('push', (e) => {
   const title = data.title || 'Novo agendamento — Mirian Ramos';
   const options = {
     body: data.body || 'Uma cliente acabou de agendar um horário.',
-    icon: '/icons/icon-192.png',
-    badge: '/icons/icon-192.png',
+    icon: '/icons/icon-192.png?v=2',
+    badge: '/icons/icon-192.png?v=2',
     vibrate: [200, 100, 200],
     tag: 'novo-agendamento',
     renotify: true,
