@@ -524,7 +524,7 @@ function renderPacotes() {
       b.className = 'pacote-card' + (state.pacote && state.pacote.id === def.id ? ' sel' : '');
       b.innerHTML = `<b>${escHtml(def.nome)}</b><span class="pacote-conteudo">${escHtml(def.conteudo)}</span>`
         + `<span class="pacote-preco">De <s>${BRL(def.precoDe)}</s> por <strong>${BRL(def.preco)}</strong></span>`
-        + `<span class="pacote-economia">Horário garantido todo mês &middot; você economiza <strong>${BRL(def.economia)}</strong></span>`;
+        + `<span class="pacote-economia">Horário garantido &middot; economiza <strong>${BRL(def.economia)}</strong></span>`;
       b.onclick = () => {
         state.pacote = def;
         state.servico = (CFG.services || []).find((x) => x.id === def.primeiraSessaoServicoId) || state.servico;
