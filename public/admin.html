@@ -35,6 +35,7 @@
       <button data-tab="dashboard" class="active">Dashboard</button><button data-tab="agenda">Agenda</button><button data-tab="agendamentos">Agendamentos</button><button data-tab="horarios">Dias e horários</button><button data-tab="bloqueados">Dias bloqueados</button><button data-tab="clientes">Clientes</button>
       <button data-tab="relatorio">Relatório</button><button data-tab="financas">Finanças</button>
       <button data-tab="estoque">Estoque</button><button data-tab="procedimentos">Procedimentos</button>
+      <button data-tab="cupons">Cupons</button>
       <button data-tab="config">Configurações</button>
       <button class="sec" id="sair">Sair</button>
     </div>
@@ -79,6 +80,7 @@
         <label for="novo-whats">WhatsApp</label><input id="novo-whats" inputmode="tel" placeholder="(79) 99862-8286">
         <label for="novo-nasc">Data de nascimento</label><input id="novo-nasc" type="date">
         <label for="novo-pag">Pagamento</label><select id="novo-pag"><option value="pix_sinal">Pix — sinal de 50% (resto no dia)</option><option value="pix_integral">Pix integral (5% de desconto)</option><option value="cartao_integral">Cartão de crédito (valor cheio, sem desconto)</option><option value="pagar_no_dia">Pagar no dia do procedimento</option></select>
+        <label for="novo-cupom">Cupom de desconto (se a cliente tiver)</label><input id="novo-cupom" placeholder="Ex.: NATAL10" autocomplete="off" autocapitalize="characters">
         <label><input type="checkbox" id="novo-pago" style="width:auto"> Já foi pago</label><br>
         <button id="novo-agendar">Agendar</button> <button id="novo-cancelar" class="sec" type="button">Cancelar</button><span id="novo-msg"></span>
       </div>
@@ -178,6 +180,24 @@
       <label for="foto-svc">Procedimento</label><select id="foto-svc"></select>
       <label for="foto-arquivo">Foto</label><input id="foto-arquivo" type="file" accept="image/*">
       <button id="enviar-foto">Enviar foto</button><span id="foto-msg"></span>
+    </section>
+
+    <section class="step hidden" id="tab-cupons">
+      <div class="step-head"><span class="step-num" aria-hidden="true">✦</span><h2>Cupons de desconto</h2></div>
+      <p class="step-sub">Cadastre aqui o cupom que você divulgar (por exemplo, no Instagram): a cliente digita o código no agendamento e o desconto entra sozinho nos valores. Nos agendamentos você vê qual cupom cada cliente usou.</p>
+      <h3 id="cupom-form-titulo">Novo cupom</h3>
+      <label for="cupom-codigo">Código do cupom</label><input id="cupom-codigo" placeholder="Ex.: NATAL10" autocomplete="off" autocapitalize="characters">
+      <label for="cupom-percentual">Desconto (%)</label><input id="cupom-percentual" type="number" min="1" max="90" step="1" placeholder="Ex.: 10">
+      <label for="cupom-inicio">Vale para agendamentos de (opcional)</label><input id="cupom-inicio" type="date">
+      <label for="cupom-fim">Até (opcional)</label><input id="cupom-fim" type="date">
+      <p class="step-sub">O período é o <b>dia do atendimento</b>: por exemplo, de 24/12 até 25/12 só vale para quem agendar para a véspera ou o dia de Natal. Deixe vazio para valer em qualquer dia.</p>
+      <label for="cupom-limite">Limite de usos (opcional)</label><input id="cupom-limite" type="number" min="1" step="1" placeholder="Vazio = ilimitado">
+      <label for="cupom-descricao">Descrição (opcional, só para você)</label><input id="cupom-descricao" placeholder="Ex.: Natal no Instagram">
+      <label for="cupom-ativo">Cupom ativo?</label>
+      <select id="cupom-ativo"><option value="true">Ativo — as clientes podem usar</option><option value="false">Desativado — ninguém consegue usar</option></select>
+      <button id="salvar-cupom">Salvar cupom</button> <button id="cancelar-cupom" class="sec hidden">Cancelar edição</button><span id="cupom-msg"></span>
+      <h3>Cupons cadastrados</h3>
+      <div id="lista-cupons"><p class="step-sub">Carregando…</p></div>
     </section>
 
     <section class="step hidden" id="tab-config">

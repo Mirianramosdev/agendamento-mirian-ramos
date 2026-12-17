@@ -57,6 +57,10 @@
       <div class="field"><label for="nome">Nome completo <span style="color:var(--gold)">*</span></label><input id="nome" autocomplete="name" placeholder="Seu nome e sobrenome"></div>
       <div class="field"><label for="whats">Telefone / WhatsApp <span style="color:var(--gold)">*</span></label><input id="whats" inputmode="tel" autocomplete="tel" placeholder="(65) 99999-9999"></div>
       <div class="field"><label for="nasc">Data de nascimento <span style="color:var(--gold)">*</span></label><input id="nasc" type="date" autocomplete="bday"><p class="hint">Informação pedida pela Mirian para reservar e confirmar o seu horário.</p></div>
+      <div class="field"><label for="cupom">Cupom de desconto <span class="hint">(se você tiver)</span></label>
+        <div class="cupom-row"><input id="cupom" autocomplete="off" autocapitalize="characters" placeholder="Ex.: NATAL10"><button type="button" class="sec" id="aplicar-cupom">Aplicar</button></div>
+        <p class="hint" id="cupom-msg">Viu um cupom no Instagram da Mirian? Digite o código e toque em Aplicar: o desconto entra sozinho nos valores.</p>
+      </div>
     </div>
     <label style="font-weight:400;font-size:14px"><input type="checkbox" id="lgpd" style="width:auto"> Autorizo o uso dos meus dados (nome, WhatsApp e data de nascimento) só para este agendamento e para a Mirian entrar em contato comigo sobre ele. *</label>
   </section>

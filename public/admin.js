@@ -294,6 +294,128 @@ function wireHorarios() {
   };
 }
 
+// ---------- Aba "Cupons" ----------
+// A Mirian cadastra o cupom que divulga (ex.: NATAL10 no Instagram) e
+// a cliente digita o código no agendamento: o desconto entra sozinho.
+// Aqui ela cria, edita, desativa e apaga cupons e vê quantas vezes
+// cada um já foi usado. Quem valida de verdade é o servidor.
+let editandoCupom = null;
+function limparFormCupom() {
+  editandoCupom = null;
+  $('cupom-codigo').value = ''; $('cupom-percentual').value = '';
+  $('cupom-inicio').value = ''; $('cupom-fim').value = '';
+  $('cupom-limite').value = ''; $('cupom-descricao').value = '';
+  $('cupom-ativo').value = 'true';
+  $('cupom-form-titulo').textContent = 'Novo cupom';
+  $('salvar-cupom').textContent = 'Salvar cupom';
+  $('cancelar-cupom').classList.add('hidden');
+}
+async function loadCupons() {
+  const r = await admin('coupons', {});
+  if (!r.ok) return;
+  renderCupons(r.coupons || []);
+}
+function renderCupons(cupons) {
+  const box = $('lista-cupons');
+  if (!box) return;
+  box.innerHTML = '';
+  if (!cupons.length) { box.innerHTML = '<p class="step-sub">Nenhum cupom cadastrado ainda. Crie o primeiro aqui em cima, por exemplo NATAL10 com 10% para os dias 24 e 25 de dezembro.</p>'; return; }
+  cupons.forEach((c) => {
+    const card = document.createElement('div');
+    card.className = 'cupom-card' + (c.ativo ? '' : ' inativo');
+    const info = document.createElement('div');
+    info.className = 'cupom-info';
+    const titulo = document.createElement('span');
+    titulo.className = 'cupom-codigo';
+    titulo.textContent = c.codigo + ' — ' + c.descontoPercentual + '% de desconto';
+    info.appendChild(titulo);
+    const selos = document.createElement('span');
+    selos.className = 'svc-card-badges';
+    const seloAtivo = document.createElement('span');
+    seloAtivo.className = 'badge ' + (c.ativo ? 'verde' : 'verm');
+    seloAtivo.textContent = c.ativo ? 'Ativo' : 'Desativado';
+    selos.appendChild(seloAtivo);
+    info.appendChild(selos);
+    const periodo = c.validadeInicio || c.validadeFim
+      ? 'Agendamentos de ' + (c.validadeInicio ? fmtDataBR(c.validadeInicio) : 'qualquer dia') + ' até ' + (c.validadeFim ? fmtDataBR(c.validadeFim) : 'sem data final')
+      : 'Vale em qualquer dia';
+    const usosTxt = 'Usado ' + c.usos + (c.limiteUsos ? ' de ' + c.limiteUsos + ' vez(es)' : ' vez(es) — sem limite');
+    const detalhe = document.createElement('span');
+    detalhe.className = 'cupom-detalhe';
+    detalhe.textContent = periodo + ' · ' + usosTxt + (c.descricao ? ' · ' + c.descricao : '');
+    info.appendChild(detalhe);
+    const acoes = document.createElement('div');
+    acoes.className = 'svc-card-actions';
+    const editar = document.createElement('button'); editar.type = 'button'; editar.className = 'sec'; editar.textContent = 'Editar';
+    editar.onclick = () => {
+      editandoCupom = c;
+      $('cupom-codigo').value = c.codigo;
+      $('cupom-percentual').value = c.descontoPercentual;
+      $('cupom-inicio').value = c.validadeInicio || '';
+      $('cupom-fim').value = c.validadeFim || '';
+      $('cupom-limite').value = c.limiteUsos || '';
+      $('cupom-descricao').value = c.descricao || '';
+      $('cupom-ativo').value = String(!!c.ativo);
+      $('cupom-form-titulo').textContent = 'Editar cupom ' + c.codigo;
+      $('salvar-cupom').textContent = 'Salvar alteração';
+      $('cancelar-cupom').classList.remove('hidden');
+      $('cupom-msg').textContent = '';
+      $('cupom-codigo').focus();
+    };
+    const alternar = document.createElement('button'); alternar.type = 'button'; alternar.className = 'sec';
+    alternar.textContent = c.ativo ? 'Desativar' : 'Ativar';
+    alternar.onclick = async () => {
+      const r = await admin('coupon-save', { id: c.id, codigo: c.codigo, descontoPercentual: c.descontoPercentual, validadeInicio: c.validadeInicio, validadeFim: c.validadeFim, limiteUsos: c.limiteUsos, descricao: c.descricao, ativo: !c.ativo });
+      if (!r.ok) return ($('cupom-msg').textContent = r.error || 'Não foi possível salvar.');
+      $('cupom-msg').textContent = c.ativo ? 'Cupom ' + c.codigo + ' desativado: ninguém mais consegue usar.' : 'Cupom ' + c.codigo + ' ativado de novo.';
+      renderCupons(r.coupons || []);
+    };
+    const apagar = document.createElement('button'); apagar.type = 'button'; apagar.className = 'sec'; apagar.textContent = 'Apagar';
+    apagar.onclick = async () => {
+      if (!confirm('Apagar o cupom ' + c.codigo + '? As clientes não vão mais conseguir usar esse código. Os agendamentos já feitos com ele continuam valendo.')) return;
+      const r = await admin('coupon-delete', { id: c.id });
+      if (!r.ok) return ($('cupom-msg').textContent = r.error || 'Não foi possível apagar.');
+      if (editandoCupom && editandoCupom.id === c.id) limparFormCupom();
+      $('cupom-msg').textContent = 'Cupom ' + c.codigo + ' apagado.';
+      renderCupons(r.coupons || []);
+    };
+    acoes.append(editar, alternar, apagar);
+    card.append(info, acoes);
+    box.appendChild(card);
+  });
+}
+function wireCupons() {
+  if (!$('salvar-cupom')) return;
+  $('cancelar-cupom').onclick = () => { limparFormCupom(); $('cupom-msg').textContent = ''; };
+  $('salvar-cupom').onclick = async () => {
+    const codigo = $('cupom-codigo').value.trim().toUpperCase();
+    const pct = Number($('cupom-percentual').value);
+    if (!codigo) return ($('cupom-msg').textContent = 'Digite o código do cupom, por exemplo NATAL10.');
+    if (!(pct >= 1 && pct <= 90)) return ($('cupom-msg').textContent = 'Coloque o desconto em %: um número de 1 a 90, por exemplo 10.');
+    const btn = $('salvar-cupom');
+    btn.disabled = true;
+    try {
+      const r = await admin('coupon-save', {
+        id: editandoCupom ? editandoCupom.id : '',
+        codigo,
+        descontoPercentual: pct,
+        validadeInicio: $('cupom-inicio').value,
+        validadeFim: $('cupom-fim').value,
+        limiteUsos: $('cupom-limite').value,
+        descricao: $('cupom-descricao').value.trim(),
+        ativo: $('cupom-ativo').value === 'true',
+      });
+      if (!r.ok) return ($('cupom-msg').textContent = r.error || 'Não foi possível salvar o cupom.');
+      const eraEdicao = !!editandoCupom;
+      limparFormCupom();
+      $('cupom-msg').textContent = eraEdicao
+        ? 'Pronto! Cupom ' + codigo + ' atualizado.'
+        : 'Pronto! Cupom ' + codigo + ' criado com ' + pct + '% de desconto. Agora é só divulgar o código para as clientes digitarem no agendamento.';
+      renderCupons(r.coupons || []);
+    } finally { btn.disabled = false; }
+  };
+}
+
 async function admin(action, body) {
   const r = await fetch('/api/admin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, token: TOKEN, ...(body || {}) }) });
   return r.json();
@@ -311,7 +433,7 @@ async function init() {
     TOKEN = r.token; sessionStorage.setItem(TOKEN_KEY, TOKEN); enterApp();
   };
 }
-function enterApp() { $('login-card').classList.add('hidden'); $('app').classList.remove('hidden'); loadDashboard(); loadAgenda(); loadAgendaCal(); loadBloqueados(); loadClientes(); loadRelatorio('mes'); loadFinancas(); loadEstoque(); loadServicos(); loadConfig(); loadHorarios(); setupNovoAgendamento(); setupNotificacoes(); wire(); wireHorarios(); iniciarAtualizacaoAutomatica(); }
+function enterApp() { $('login-card').classList.add('hidden'); $('app').classList.remove('hidden'); loadDashboard(); loadAgenda(); loadAgendaCal(); loadBloqueados(); loadClientes(); loadRelatorio('mes'); loadFinancas(); loadEstoque(); loadServicos(); loadConfig(); loadHorarios(); loadCupons(); setupNovoAgendamento(); setupNotificacoes(); wire(); wireHorarios(); wireCupons(); iniciarAtualizacaoAutomatica(); }
 // O status "Pago" de quem pagou pelo checkout chega sozinho: o servidor
 // marca a reserva como paga quando a InfinitePay confirma (webhook), e
 // aqui a tela só busca os dados novos de tempos em tempos — a Mirian
@@ -459,13 +581,13 @@ async function setupNovoAgendamento() {
       msg.innerHTML = ''; msg.appendChild(err); return;
     }
     const data = $('novo-data').value, hora = $('novo-hora').value, mes = data.slice(0, 7);
-    const r = await admin('admin-book', { servicoId: $('novo-svc').value, data, hora, nome, whatsapp: whats, nascimento: $('novo-nasc').value, pagamento: $('novo-pag').value, pago: $('novo-pago').checked });
+    const r = await admin('admin-book', { servicoId: $('novo-svc').value, data, hora, nome, whatsapp: whats, nascimento: $('novo-nasc').value, pagamento: $('novo-pag').value, pago: $('novo-pago').checked, cupomCodigo: $('novo-cupom') ? $('novo-cupom').value.trim() : '' });
     if (!r.ok) {
       const err = document.createElement('div'); err.className = 'erro';
       err.textContent = r.error || 'Não foi possível agendar.';
       msg.innerHTML = ''; msg.appendChild(err); return;
     }
-    const textoOk = 'Agendamento criado: ' + r.servico + ' — ' + data.split('-').reverse().join('/') + ' às ' + hora + ' — ' + nome + '.';
+    const textoOk = 'Agendamento criado: ' + r.servico + ' — ' + data.split('-').reverse().join('/') + ' às ' + hora + ' — ' + nome + (r.cupomCodigo ? ' — Cupom ' + r.cupomCodigo + ' (-' + r.cupomPercentual + '%): ' + BRL(r.preco) : '') + '.';
     msg.innerHTML = '';
     // Mostra a confirmação fora do formulário e fecha o formulário:
     // a lista da Agenda, com a reserva nova, é o que ela vê.
@@ -473,7 +595,7 @@ async function setupNovoAgendamento() {
     mostrarFormNovo(false);
     $('novo-data').value = ''; $('novo-hora').innerHTML = '';
     const ph = document.createElement('option'); ph.value = ''; ph.textContent = 'Escolha a data primeiro'; $('novo-hora').appendChild(ph);
-    $('novo-nome').value = ''; $('novo-whats').value = ''; $('novo-nasc').value = ''; $('novo-pago').checked = false;
+    $('novo-nome').value = ''; $('novo-whats').value = ''; $('novo-nasc').value = ''; $('novo-pago').checked = false; if ($('novo-cupom')) $('novo-cupom').value = '';
     // Mostra o mês do agendamento criado, para ela ver a reserva na lista.
     $('mes-agenda').value = mes;
     loadAgenda(); loadAgendaCal(); loadClientes();
@@ -770,6 +892,13 @@ async function loadDashboard() {
     selo.className = 'badge ' + (seloClasse[b.statusPagamento] || 'oliva');
     selo.textContent = b.statusPagamento;
     info.appendChild(selo);
+    if (b.cupomCodigo) {
+      const seloCupom = document.createElement('span');
+      seloCupom.className = 'badge dourado';
+      seloCupom.textContent = 'Cupom ' + b.cupomCodigo + ' (-' + b.cupomPercentual + '%)';
+      info.appendChild(document.createTextNode(' '));
+      info.appendChild(seloCupom);
+    }
     card.appendChild(info);
     lista.appendChild(card);
   });
@@ -807,6 +936,12 @@ async function loadAgenda() {
     seloPago.className = 'badge ' + (b.pago ? 'verde' : 'verm');
     seloPago.textContent = b.pago ? 'Pago' : 'Não pago';
     selos.appendChild(seloPago);
+    if (b.cupomCodigo) {
+      const seloCupom = document.createElement('span');
+      seloCupom.className = 'badge dourado';
+      seloCupom.textContent = 'Cupom ' + b.cupomCodigo + ' (-' + b.cupomPercentual + '%)';
+      selos.appendChild(seloCupom);
+    }
     if (!b.eventId) {
       const semEv = document.createElement('span');
       semEv.className = 'badge verm';
@@ -836,6 +971,7 @@ async function loadAgenda() {
     addLinha('Horário', b.hora);
     const pagTxt = PAG_LABEL[b.pagamento] || 'Pagamento a combinar';
     addLinha('Pagamento', b.pagamento === 'pagar_no_dia' ? pagTxt + ' — ' + BRL(b.preco) : pagTxt + ' — ' + BRL(b.valorAgora) + ' agora (total ' + BRL(b.preco) + ')');
+    if (b.cupomCodigo) addLinha('Cupom', b.cupomCodigo + ' (-' + b.cupomPercentual + '%): de ' + BRL(b.valorOriginal || b.preco) + ' por ' + BRL(b.preco) + ' (desconto de ' + BRL(b.descontoCupom || 0) + ')');
     addLinha('WhatsApp', fmtWhatsBR(b.whatsapp));
     if (b.nascimento) addLinha('Data de nascimento', fmtDataBR(b.nascimento));
     card.appendChild(linhas);
@@ -923,7 +1059,7 @@ function renderAgendaCal() {
     card.appendChild(head);
     const info = document.createElement('div');
     info.className = 'ag-dia-info';
-    info.textContent = b.servico + ' — ' + (PAG_LABEL[b.pagamento] || 'Pagamento a combinar') + ' — ' + (b.pago ? 'Pago' : 'Não pago');
+    info.textContent = b.servico + ' — ' + (PAG_LABEL[b.pagamento] || 'Pagamento a combinar') + ' — ' + (b.pago ? 'Pago' : 'Não pago') + (b.cupomCodigo ? ' — Cupom ' + b.cupomCodigo + ' (-' + b.cupomPercentual + '%)' : '');
     card.appendChild(info);
     lista.appendChild(card);
   });
@@ -986,6 +1122,7 @@ async function loadClientes() {
     const ultimoTxt = c.ultimoServico ? c.ultimoServico + ' — há ' + c.diasDesdeUltima + ' dia(s)'
       : c.proximoServico ? 'Próximo: ' + c.proximoServico + ' em ' + c.proximoEmDias + ' dia(s)' : '—';
     addLinha('Último procedimento', ultimoTxt);
+    if (c.ultimoCupom) addLinha('Veio pelo cupom', c.ultimoCupom);
     addLinha('Fidelidade', c.manutencoes === 0 ? 'Ainda sem manutenções'
       : c.manutencoes + ' de 8 manutenções — faltam ' + c.manutencoesParaGratis + ' para ganhar 1 grátis' + (c.manutencoesGratis ? ' (' + c.manutencoesGratis + ' grátis já ganha(s))' : ''));
     div.appendChild(linhas);
@@ -1022,9 +1159,9 @@ async function loadRelatorio(per) {
 async function loadFinancas() {
   const month = $('mes-fin').value || monthNow(); $('mes-fin').value = month;
   const r = await admin('finance', { month }); if (!r.ok) return;
-  $('financas').innerHTML = `<p>Atendimentos: <b>${r.atendimentos}</b> &bull; Bruto: <b>${BRL(r.totalBruto)}</b> &bull; Líquido: <b>${BRL(r.totalLiquido)}</b> &bull; Despesas do mês: <b>${BRL(r.totalDespesas)}</b></p>
+  $('financas').innerHTML = `<p>Atendimentos: <b>${r.atendimentos}</b> &bull; Bruto: <b>${BRL(r.totalBruto)}</b> &bull; Líquido: <b>${BRL(r.totalLiquido)}</b> &bull; Despesas do mês: <b>${BRL(r.totalDespesas)}</b>${r.totalDescontoCupom ? ' &bull; Desconto de cupons: <b>' + BRL(r.totalDescontoCupom) + '</b>' : ''}</p>
   <p>Pools do mês — material ${BRL(r.pools.material)}, mimos ${BRL(r.pools.mimo)}, água/energia/internet ${BRL(r.pools.utilidades)} — divididos por ${r.atendimentos || 1} atendimento(s). Tempo dela: ${r.timePercent}%.</p>` +
-    r.porReserva.map((x) => `${x.data} — ${x.cliente} — ${x.servico}: bruto ${BRL(x.bruto)}, material ${BRL(x.material)}, mimo ${BRL(x.mimo)}, água/energia/internet ${BRL(x.utilidades)}, tempo ${BRL(x.tempo)}, <b>líquido ${BRL(x.liquido)}</b>${x.precisaReajuste ? ` <span class="badge verm">Precisa reajustar +${BRL(x.reajusteReais)} (+${x.reajustePct}%)</span>` : ''}`).join('<br>');
+    r.porReserva.map((x) => `${x.data} — ${x.cliente} — ${x.servico}${x.cupomCodigo ? ' (cupom ' + x.cupomCodigo + ' -' + x.cupomPercentual + '%, desconto de ' + BRL(x.descontoCupom) + ')' : ''}: bruto ${BRL(x.bruto)}, material ${BRL(x.material)}, mimo ${BRL(x.mimo)}, água/energia/internet ${BRL(x.utilidades)}, tempo ${BRL(x.tempo)}, <b>líquido ${BRL(x.liquido)}</b>${x.precisaReajuste ? ` <span class="badge verm">Precisa reajustar +${BRL(x.reajusteReais)} (+${x.reajustePct}%)</span>` : ''}`).join('<br>');
 }
 async function loadEstoque() {
   const r = await admin('stock', {}); if (!r.ok) return;

@@ -14,13 +14,26 @@ const fmtWhatsBR = (w) => {
 };
 // Texto legível do pagamento, com valores — nunca o código cru
 // (pix_sinal, pix_integral, cartao_integral, pagar_no_dia) na mensagem.
-const pagTexto = (pagamento, valorAgora, preco) => {
-  if (pagamento === 'pix_sinal') return 'Pix — sinal de 50% — ' + BRL(valorAgora) + ' agora (restante ' + BRL(Number(preco) - Number(valorAgora)) + ' no dia)';
-  if (pagamento === 'pix_integral') return 'Pix integral — ' + BRL(valorAgora) + ' (total ' + BRL(preco) + ')';
-  if (pagamento === 'cartao_integral') return 'Cartão de crédito — ' + BRL(valorAgora) + ' (valor cheio, sem desconto)';
-  if (pagamento === 'pagar_no_dia') return 'Pagar no dia — ' + BRL(preco);
+const pagTexto = (pagamento, valorAgora, preco, cupomCodigo, cupomPercentual) => {
+  const cupomTxt = cupomCodigo ? ' — Cupom ' + cupomCodigo + ' (-' + cupomPercentual + '%)' : '';
+  if (pagamento === 'pix_sinal') return 'Pix — sinal de 50% — ' + BRL(valorAgora) + ' agora (restante ' + BRL(Number(preco) - Number(valorAgora)) + ' no dia)' + cupomTxt;
+  if (pagamento === 'pix_integral') return 'Pix integral — ' + BRL(valorAgora) + ' (total ' + BRL(preco) + ')' + cupomTxt;
+  if (pagamento === 'cartao_integral') return 'Cartão de crédito — ' + BRL(valorAgora) + (cupomCodigo ? cupomTxt : ' (valor cheio, sem desconto)');
+  if (pagamento === 'pagar_no_dia') return 'Pagar no dia — ' + BRL(preco) + cupomTxt;
   return 'Pagamento a combinar';
 };
+// Cupom de desconto: a cliente digita o código que a Mirian divulgou
+// (ex.: no Instagram) e toca em Aplicar. Quem confere é o servidor
+// (validate-coupon) e quem recalcula os valores na reserva também é
+// o servidor — aqui é só mostrar o desconto aplicado. Ordem: primeiro
+// o cupom sobre o preço; depois Pix integral ganha mais 5%, sinal é
+// 50% do valor com cupom, cartão e pagar no dia são o valor com cupom.
+const money2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+let cupomAplicado = null; // { codigo, descontoPercentual } conferido pelo servidor
+let cupomErro = '';
+const codigoCupomDigitado = () => ($('cupom') ? $('cupom').value.trim().toUpperCase().replace(/\s+/g, '') : '');
+const cupomPendente = () => { const c = codigoCupomDigitado(); return !!c && !(cupomAplicado && cupomAplicado.codigo === c); };
+const precoComCupom = (p) => (p === null || p === undefined ? null : cupomAplicado ? money2(p * (1 - cupomAplicado.descontoPercentual / 100)) : money2(p));
 // Texto dos dias e horários de atendimento, gerado da semana que a
 // Mirian configurou na área dela (aba "Dias e horários"): dias seguidos
 // com os mesmos horários viram um grupo só, ex.:
@@ -90,7 +103,7 @@ async function api(action, opts) {
   return r.json();
 }
 function saveProgress() {
-  localStorage.setItem(PROGRESS_KEY, JSON.stringify({ ...state, nome: $('nome').value, whats: $('whats').value, nasc: $('nasc').value }));
+  localStorage.setItem(PROGRESS_KEY, JSON.stringify({ ...state, nome: $('nome').value, whats: $('whats').value, nasc: $('nasc').value, cupom: codigoCupomDigitado() }));
 }
 function loadProgress() {
   try {
@@ -102,11 +115,55 @@ function loadProgress() {
     // servidor recusaria.
     if (state.pagamento === 'cartao_integral' && !(CFG && CFG.pagamentoAutomatico)) state.pagamento = '';
     $('nome').value = p.nome || ''; $('whats').value = p.whats || ''; $('nasc').value = p.nasc || '';
+    if ($('cupom')) $('cupom').value = p.cupom || '';
     $('aviso-progresso').classList.remove('hidden');
   } catch (e) {}
 }
 function showError(msg) { const el = $('erro'); el.textContent = msg; el.classList.remove('hidden'); window.scrollTo({ top: el.offsetTop - 20, behavior: 'smooth' }); }
 function hideError() { $('erro').classList.add('hidden'); }
+
+// Cupom: aplicar confere o código no servidor (com o dia escolhido,
+// porque o cupom pode valer só para dias específicos, ex.: 24 e 25/12).
+// Código digitado mas não aplicado (ou inválido) trava a confirmação:
+// a cliente corrige ou apaga o campo — nunca paga o valor cheio
+// achando que o desconto entrou.
+function pintarMsgCupom() {
+  const el = $('cupom-msg');
+  if (!el) return;
+  if (cupomAplicado) {
+    el.className = 'hint cupom-ok';
+    el.textContent = '✓ Cupom ' + cupomAplicado.codigo + ' aplicado: ' + cupomAplicado.descontoPercentual + '% de desconto já entrou nos valores abaixo.';
+  } else if (cupomErro) {
+    el.className = 'hint cupom-erro';
+    el.textContent = cupomErro;
+  } else {
+    el.className = 'hint';
+    el.textContent = 'Viu um cupom no Instagram da Mirian? Digite o código e toque em Aplicar: o desconto entra sozinho nos valores.';
+  }
+}
+async function aplicarCupom() {
+  const codigo = codigoCupomDigitado();
+  if (!codigo) { cupomAplicado = null; cupomErro = ''; pintarMsgCupom(); renderPayment(); renderResumo(); return; }
+  const btn = $('aplicar-cupom');
+  if (btn) { btn.disabled = true; btn.textContent = 'Conferindo…'; }
+  try {
+    const r = await api('validate-coupon', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ codigo, data: state.data || '', servicoId: state.servico ? state.servico.id : '' }) });
+    if (r.ok && r.valido) {
+      cupomAplicado = { codigo: r.codigo, descontoPercentual: r.descontoPercentual };
+      cupomErro = '';
+      if ($('cupom')) $('cupom').value = r.codigo;
+    } else {
+      cupomAplicado = null;
+      cupomErro = (r && r.error) || 'Cupom não encontrado. Confira o código ou apague o campo para agendar sem cupom.';
+    }
+  } catch (e) {
+    cupomAplicado = null;
+    cupomErro = 'Não foi possível conferir o cupom agora. Confira sua internet e toque em Aplicar de novo, ou apague o código.';
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Aplicar'; }
+  }
+  pintarMsgCupom(); saveProgress(); renderPayment(); renderResumo();
+}
 
 async function init() {
   CFG = await api('config');
@@ -134,6 +191,19 @@ async function init() {
   renderPayment();
   renderResumo();
   ['nome', 'whats', 'nasc', 'lgpd'].forEach((id) => $(id).addEventListener('input', () => { saveProgress(); renderPayment(); renderResumo(); }));
+  // Cupom: digitar/apagar limpa o desconto aplicado até conferir de
+  // novo; Aplicar, sair do campo ou Enter conferem no servidor.
+  if ($('cupom')) {
+    $('cupom').addEventListener('input', () => {
+      if (cupomPendente()) { cupomAplicado = null; }
+      if (!codigoCupomDigitado()) cupomErro = '';
+      pintarMsgCupom(); saveProgress(); renderPayment(); renderResumo();
+    });
+    $('cupom').addEventListener('blur', () => { if (cupomPendente()) aplicarCupom(); });
+    $('cupom').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); aplicarCupom(); } });
+    $('aplicar-cupom').onclick = aplicarCupom;
+    if (codigoCupomDigitado()) aplicarCupom(); // progresso restaurado: confere de novo
+  }
   $('recomecar').onclick = () => { localStorage.removeItem(PROGRESS_KEY); location.reload(); };
   $('mes-ant').onclick = () => { monthCursor.setMonth(monthCursor.getMonth() - 1); renderCalendar(); };
   $('mes-prox').onclick = () => { monthCursor.setMonth(monthCursor.getMonth() + 1); renderCalendar(); };
@@ -275,7 +345,7 @@ function aplicarPixPago(info) {
   $('fim-titulo').textContent = 'Pagamento confirmado! 🎉';
   $('pag-status').innerHTML = '<p><b>Seu horário está garantido.</b> Te espero no studio! 💛</p>';
   $('btn-pagar').classList.add('hidden');
-  window.__booking = { servico: info.servico, preco: info.preco, pagamento: info.pagamento, valorAgora: info.valorAgora };
+  window.__booking = { servico: info.servico, preco: info.preco, valorOriginal: info.valorOriginal, descontoCupom: info.descontoCupom, cupomCodigo: info.cupomCodigo, cupomPercentual: info.cupomPercentual, pagamento: info.pagamento, valorAgora: info.valorAgora };
   state.data = info.data; state.hora = info.hora;
   $('nome').value = info.nome || ''; $('whats').value = info.whatsappCliente || '';
   try { sessionStorage.removeItem('mirian-pix-pendente'); } catch (e) {}
@@ -338,7 +408,7 @@ async function tratarRetornoPagamento() {
     if (!pendente) $('fim-texto').innerHTML = `<b>${escHtml(r.servico)}</b> — ${r.data.split('-').reverse().join('/')} às ${r.hora}`;
     if (pendente && pendente.bookingId === bookingId) {
       // Para o botão de baixar a confirmação funcionar também nesta tela.
-      window.__booking = { servico: pendente.servico, preco: pendente.preco, pagamento: pendente.pagamento, valorAgora: pendente.valorAgora };
+      window.__booking = { servico: pendente.servico, preco: pendente.preco, valorOriginal: pendente.valorOriginal, descontoCupom: pendente.descontoCupom, cupomCodigo: pendente.cupomCodigo, cupomPercentual: pendente.cupomPercentual, pagamento: pendente.pagamento, valorAgora: pendente.valorAgora };
       state.data = pendente.data; state.hora = pendente.hora;
       $('nome').value = pendente.nome || ''; $('whats').value = pendente.whatsappCliente || '';
     }
@@ -401,7 +471,7 @@ async function renderCalendar() {
     btn.textContent = d;
     btn.disabled = livres.length === 0;
     btn.title = bloqueado ? 'Indisponível — a Mirian não atende neste dia' : fechado ? 'Fechado — a Mirian não atende neste dia' : livres.length === 0 ? 'Esgotado' : livres.length + ' horário(s) livre(s)';
-    btn.onclick = () => { state.data = iso; state.hora = ''; saveProgress(); renderCalendar(); renderHoras(livres); renderPayment(); renderResumo(); };
+    btn.onclick = () => { state.data = iso; state.hora = ''; saveProgress(); renderCalendar(); renderHoras(livres); renderPayment(); renderResumo(); if (codigoCupomDigitado()) aplicarCupom(); };
     cal.appendChild(btn);
   }
   if (state.data) renderHoras((av.days && av.days[state.data]) || []);
@@ -426,10 +496,11 @@ function renderHoras(livres) {
 
 function renderPayment() {
   const box = $('pag-opcoes'); box.innerHTML = '';
-  const p = state.servico ? state.servico.preco : null;
+  const pOriginal = state.servico ? state.servico.preco : null;
+  const p = precoComCupom(pOriginal); // valor com cupom (ou o preço cheio, sem cupom)
   const opcoes = [
-    { id: 'pix_sinal', label: p ? `Pix — sinal de 50%: ${BRL(p * 0.5)} agora, resto no dia` : 'Pix — sinal de 50% para reservar (resto no dia)' },
-    { id: 'pix_integral', label: p ? `Pix integral: ${BRL(p)} → ${BRL(p * 0.95)} (5% de desconto)` : 'Pix integral com 5% de desconto' },
+    { id: 'pix_sinal', label: p ? `Pix — sinal de 50%: ${BRL(money2(p * 0.5))} agora, resto no dia` : 'Pix — sinal de 50% para reservar (resto no dia)' },
+    { id: 'pix_integral', label: p ? `Pix integral: ${BRL(p)} → ${BRL(money2(p * 0.95))} (5% de desconto)` : 'Pix integral com 5% de desconto' },
   ];
   // Cartão de crédito só aparece com o pagamento automático ligado:
   // é ele que cobra na página segura da InfinitePay (à vista ou
@@ -459,20 +530,27 @@ function renderPayment() {
     + linhas.map(([rotulo, valor, forte]) => `<div class="pay-row${forte ? ' forte' : ''}"><span>${rotulo}</span><b>${valor}</b></div>`).join('')
     + (nota ? `<p class="pay-note">${nota}</p>` : '') + '</div>';
   const notaCheckout = '🔒 Pagamento seguro pelo InfinitePay, confirmação automática.';
+  // Linhas do cupom, quando aplicado: valor original, desconto do
+  // cupom e valor com cupom — a cliente vê exatamente quanto ganhou.
+  const linhasCupom = cupomAplicado ? [
+    ['Valor do procedimento', BRL(pOriginal)],
+    ['Cupom ' + cupomAplicado.codigo + ' <small>(-' + cupomAplicado.descontoPercentual + '%)</small>', '- ' + BRL(money2(pOriginal - p))],
+    ['Valor com cupom', BRL(p)],
+  ] : [['Valor do procedimento', BRL(p)]];
   if (state.pagamento === 'cartao_integral') {
     // Sem campo de cartão aqui, nunca: a cliente digita os dados só na
     // página segura da InfinitePay, depois de confirmar.
     detalhe.innerHTML = bloco([
-      ['Valor do procedimento', BRL(p)],
+      ...linhasCupom,
       ['Você paga agora', BRL(p), true],
     ], '🔒 Pagamento seguro pelo InfinitePay — dados do cartão só lá, confirmação automática.');
     return;
   }
   if (state.pagamento === 'pix_integral' || state.pagamento === 'pix_sinal') {
-    const valorAgora = state.pagamento === 'pix_sinal' ? p * 0.5 : p * 0.95;
+    const valorAgora = state.pagamento === 'pix_sinal' ? money2(p * 0.5) : money2(p * 0.95);
     const linhas = state.pagamento === 'pix_integral'
-      ? [['Valor do procedimento', BRL(p)], ['Você paga agora <small>(5% de desconto no Pix)</small>', BRL(valorAgora), true]]
-      : [['Valor do procedimento', BRL(p)], ['Você paga agora <small>(sinal de 50%)</small>', BRL(valorAgora), true], ['Restante no dia', BRL(p - valorAgora)]];
+      ? [...linhasCupom, ['Desconto Pix integral <small>(5%)</small>', '- ' + BRL(money2(p - valorAgora))], ['Você paga agora', BRL(valorAgora), true]]
+      : [...linhasCupom, ['Você paga agora <small>(sinal de 50%)</small>', BRL(valorAgora), true], ['Restante no dia', BRL(money2(p - valorAgora))]];
     // Pix dentro do site (Mercado Pago): QR Code aqui mesmo, sem sair
     // do site e sem preencher nada de novo. Sem Mercado Pago, mas com
     // InfinitePay: página segura dela. Nos dois casos a confirmação
@@ -492,7 +570,7 @@ function renderPayment() {
     }
     // Fluxo reserva (sem pagamento automático): chave Pix + comprovante
     // no WhatsApp, que aqui é realmente necessário.
-    const pagTxtPix = pagTexto(state.pagamento, valorAgora, p);
+    const pagTxtPix = pagTexto(state.pagamento, valorAgora, p, cupomAplicado ? cupomAplicado.codigo : '', cupomAplicado ? cupomAplicado.descontoPercentual : 0);
     const msgPix = msgConfirmacao('Olá, Mirian!', nomeCli, state.servico.nome, state.data ? state.data.split('-').reverse().join('/') : '', state.hora, pagTxtPix, $('whats').value.trim()) + '\nSegue o comprovante do Pix:';
     detalhe.innerHTML = bloco(linhas)
       + '<div class="pay-detail pix-manual">'
@@ -505,7 +583,7 @@ function renderPayment() {
     return;
   }
   detalhe.innerHTML = state.pagamento === 'pagar_no_dia'
-    ? bloco([['Valor do procedimento', BRL(p)], ['Você paga agora', 'Nada agora', true], ['Pagamento', 'No dia do procedimento']])
+    ? bloco([...linhasCupom, ['Você paga agora', 'Nada agora', true], ['Pagamento', 'No dia do procedimento']])
     : '';
 }
 
@@ -518,6 +596,7 @@ function missingItems() {
   if (!$('whats').value.trim()) faltam.push('WhatsApp');
   if (!$('nasc').value) faltam.push('data de nascimento');
   if (!state.pagamento) faltam.push('forma de pagamento');
+  if (cupomPendente()) faltam.push('cupom válido (toque em Aplicar ou apague o código)');
   if (!$('lgpd').checked) faltam.push('autorização de uso dos dados (LGPD)');
   return faltam;
 }
@@ -525,8 +604,11 @@ function missingItems() {
 function renderResumo() {
   const faltam = missingItems();
   const item = (ok, label, valor) => `<li class="${ok ? 'done' : 'missing'}">${ok ? '✓' : '○'} ${label}${valor ? ': <b>' + valor + '</b>' : ''}</li>`;
-  $('resumo').innerHTML = (state.servico ? `<b>${state.servico.nome}</b> — ${BRL(state.servico.preco)}<br>Dia: ${state.data ? state.data.split('-').reverse().join('/') : '—'} às ${state.hora || '—'}<br>Pagamento: ${state.pagamento === 'pix_sinal' ? 'Pix — sinal de 50%' : state.pagamento === 'pix_integral' ? 'Pix integral (5% de desconto)' : state.pagamento === 'cartao_integral' ? 'Cartão de crédito (à vista ou parcelado)' : state.pagamento === 'pagar_no_dia' ? 'Pagar no dia' : '—'}` : 'Escolha o procedimento, o dia e o horário.')
-    + `<ul class="check">${item(!!state.servico, 'Procedimento', state.servico ? state.servico.nome : '')}${item(!!state.data, 'Dia', state.data ? state.data.split('-').reverse().join('/') : '')}${item(!!state.hora, 'Horário', state.hora)}${item(!!$('nome').value.trim(), 'Nome completo')}${item(!!$('whats').value.trim(), 'WhatsApp')}${item(!!$('nasc').value, 'Data de nascimento')}${item(!!state.pagamento, 'Pagamento')}${item($('lgpd').checked, 'Autorização de uso dos dados')}</ul>`
+  const precoFinal = state.servico ? precoComCupom(state.servico.preco) : null;
+  const cupomResumo = cupomAplicado && state.servico
+    ? `<br>Cupom ${escHtml(cupomAplicado.codigo)} (-${cupomAplicado.descontoPercentual}%): de ${BRL(state.servico.preco)} por <b>${BRL(precoFinal)}</b>` : '';
+  $('resumo').innerHTML = (state.servico ? `<b>${state.servico.nome}</b> — ${BRL(precoFinal)}${cupomResumo}<br>Dia: ${state.data ? state.data.split('-').reverse().join('/') : '—'} às ${state.hora || '—'}<br>Pagamento: ${state.pagamento === 'pix_sinal' ? 'Pix — sinal de 50%' : state.pagamento === 'pix_integral' ? 'Pix integral (5% de desconto)' : state.pagamento === 'cartao_integral' ? 'Cartão de crédito (à vista ou parcelado)' : state.pagamento === 'pagar_no_dia' ? 'Pagar no dia' : '—'}` : 'Escolha o procedimento, o dia e o horário.')
+    + `<ul class="check">${item(!!state.servico, 'Procedimento', state.servico ? state.servico.nome : '')}${item(!!state.data, 'Dia', state.data ? state.data.split('-').reverse().join('/') : '')}${item(!!state.hora, 'Horário', state.hora)}${item(!!$('nome').value.trim(), 'Nome completo')}${item(!!$('whats').value.trim(), 'WhatsApp')}${item(!!$('nasc').value, 'Data de nascimento')}${codigoCupomDigitado() ? item(!!cupomAplicado, 'Cupom de desconto', cupomAplicado ? cupomAplicado.codigo + ' (-' + cupomAplicado.descontoPercentual + '%)' : '') : ''}${item(!!state.pagamento, 'Pagamento')}${item($('lgpd').checked, 'Autorização de uso dos dados')}</ul>`
     + (faltam.length ? `<p class="check-falta">Ainda falta: ${faltam.join(', ')}.</p>` : `<p class="check-ok">Tudo pronto — toque em ${prePagoAutomatico() ? 'Confirmar e pagar' : 'Confirmar agendamento'}.</p>`);
   // O botão fica sempre clicável: se faltar algo, o toque mostra
   // exatamente o que falta, em vez de ficar cinza e silencioso.
@@ -552,7 +634,7 @@ async function confirmar() {
     : prePagoAutomatico() ? 'Redirecionando para o pagamento seguro…' : 'Confirmando…';
   let r;
   try {
-    r = await api('book', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ servicoId: state.servico.id, data: state.data, hora: state.hora, nome: $('nome').value, whatsapp: $('whats').value, nascimento: $('nasc').value, pagamento: state.pagamento }) });
+    r = await api('book', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ servicoId: state.servico.id, data: state.data, hora: state.hora, nome: $('nome').value, whatsapp: $('whats').value, nascimento: $('nasc').value, pagamento: state.pagamento, cupomCodigo: cupomAplicado ? cupomAplicado.codigo : '' }) });
   } catch (e) {
     confirmando = false; renderResumo();
     return showError('Não foi possível confirmar agora. Confira sua internet e tente de novo.');
@@ -570,7 +652,7 @@ async function confirmar() {
     localStorage.removeItem(PROGRESS_KEY);
     mostrarPixQr({
       bookingId: r.bookingId, nome: $('nome').value.trim(), servico: r.servico, data: state.data, hora: state.hora,
-      pagamento: r.pagamento, preco: r.preco, valorAgora: r.valorAgora, whatsappCliente: $('whats').value.trim(),
+      pagamento: r.pagamento, preco: r.preco, valorOriginal: r.valorOriginal, descontoCupom: r.descontoCupom, cupomCodigo: r.cupomCodigo, cupomPercentual: r.cupomPercentual, valorAgora: r.valorAgora, whatsappCliente: $('whats').value.trim(),
     }, r.pixQr);
     return;
   }
@@ -582,7 +664,7 @@ async function confirmar() {
     try {
       sessionStorage.setItem('mirian-pagamento-pendente', JSON.stringify({
         bookingId: r.bookingId, nome: $('nome').value.trim(), servico: r.servico, data: state.data, hora: state.hora,
-        pagamento: r.pagamento, preco: r.preco, valorAgora: r.valorAgora, whatsappCliente: $('whats').value.trim(), paymentUrl: r.paymentUrl,
+        pagamento: r.pagamento, preco: r.preco, valorOriginal: r.valorOriginal, descontoCupom: r.descontoCupom, cupomCodigo: r.cupomCodigo, cupomPercentual: r.cupomPercentual, valorAgora: r.valorAgora, whatsappCliente: $('whats').value.trim(), paymentUrl: r.paymentUrl,
       }));
     } catch (e) {}
     localStorage.removeItem(PROGRESS_KEY);
@@ -594,10 +676,10 @@ async function confirmar() {
   window.__booking = r;
   localStorage.removeItem(PROGRESS_KEY);
   $('fim').classList.remove('hidden');
-  $('fim-texto').innerHTML = `<b>${r.servico}</b> — ${state.data.split('-').reverse().join('/')} às ${state.hora}<br>Valor: ${BRL(r.preco)} &bull; Pagamento: ${r.pagamento === 'pix_sinal' ? 'Sinal 50% Pix ' + BRL(r.valorAgora) : r.pagamento === 'pix_integral' ? 'Pix integral ' + BRL(r.valorAgora) : r.pagamento === 'cartao_integral' ? 'Cartão de crédito ' + BRL(r.valorAgora) : 'Pagar no dia'}`;
+  $('fim-texto').innerHTML = `<b>${r.servico}</b> — ${state.data.split('-').reverse().join('/')} às ${state.hora}<br>Valor: ${BRL(r.preco)}${r.cupomCodigo ? ' (cupom ' + escHtml(r.cupomCodigo) + ' -' + r.cupomPercentual + '%, de ' + BRL(r.valorOriginal) + ')' : ''} &bull; Pagamento: ${r.pagamento === 'pix_sinal' ? 'Sinal 50% Pix ' + BRL(r.valorAgora) : r.pagamento === 'pix_integral' ? 'Pix integral ' + BRL(r.valorAgora) : r.pagamento === 'cartao_integral' ? 'Cartão de crédito ' + BRL(r.valorAgora) : 'Pagar no dia'}`;
   const nomeCli = $('nome').value.trim();
   const dataBR = state.data.split('-').reverse().join('/');
-  const pagTxt = pagTexto(r.pagamento, r.valorAgora, r.preco);
+  const pagTxt = pagTexto(r.pagamento, r.valorAgora, r.preco, r.cupomCodigo, r.cupomPercentual);
   const msg = encodeURIComponent(msgConfirmacao('Olá, Mirian!', nomeCli, r.servico, dataBR, state.hora, pagTxt, $('whats').value.trim()));
   $('btn-whats').href = 'https://wa.me/' + r.whatsapp + '?text=' + msg;
   // Botão "Mandar Oi": só no fluxo manual (chave Pix + comprovante),
@@ -635,12 +717,13 @@ function baixarConfirmacao() {
   // ela envia no WhatsApp, como sempre.
   const r = window.__booking; if (!r) return;
   const pag = r.pagamento === 'pix_sinal' ? 'Sinal 50% Pix — ' + BRL(r.valorAgora) + ' pago agora, resto no dia'
-    : r.pagamento === 'pix_integral' ? 'Pix integral — ' + BRL(r.valorAgora) + ' (5% de desconto)'
-    : r.pagamento === 'cartao_integral' ? 'Cartão de crédito — ' + BRL(r.valorAgora) + ' (valor cheio, sem desconto)' : 'Pagar no dia do procedimento';
+    : r.pagamento === 'pix_integral' ? 'Pix integral — ' + BRL(r.valorAgora) + ' (5% de desconto no Pix)'
+    : r.pagamento === 'cartao_integral' ? 'Cartão de crédito — ' + BRL(r.valorAgora) + (r.cupomCodigo ? '' : ' (valor cheio, sem desconto)') : 'Pagar no dia do procedimento';
   const texto = ['CONFIRMAÇÃO DE AGENDAMENTO — MIRIAN RAMOS NAIL DESIGN', '',
     'Cliente: ' + $('nome').value.trim(), 'WhatsApp: ' + $('whats').value.trim(),
     'Procedimento: ' + r.servico, 'Data: ' + state.data.split('-').reverse().join('/') + ' às ' + state.hora,
-    'Valor do procedimento: ' + BRL(r.preco), 'Pagamento: ' + pag,
+    ...(r.cupomCodigo ? ['Valor do procedimento: ' + BRL(r.valorOriginal), 'Cupom ' + r.cupomCodigo + ' (-' + r.cupomPercentual + '%): - ' + BRL(r.descontoCupom), 'Valor com cupom: ' + BRL(r.preco)] : ['Valor do procedimento: ' + BRL(r.preco)]),
+    'Pagamento: ' + pag,
     'Endereço: ' + CFG.address, 'WhatsApp do studio: ' + CFG.whatsappDisplay,
     '', 'Apresente esta confirmação no dia do atendimento.'].join('\n');
   const a = document.createElement('a');
