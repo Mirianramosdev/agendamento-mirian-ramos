@@ -11,6 +11,8 @@
 //           pessoais na resposta; se ainda não confirmou e vierem os
 //           códigos da InfinitePay, confere direto com ela)
 // POST ?action=book           -> cria a reserva COM BLOQUEIO ATÔMICO DO HORÁRIO
+// POST ?action=check-package -> a cliente tem pacote mensal ativo com
+//        crédito para este procedimento? (identidade completa exata)
 // POST ?action=validate-coupon -> confere um cupom de desconto digitado
 //        pela cliente (código exato, sem revelar os outros cupons);
 //        devolve o % e os valores, ou a explicação de por que não vale.
@@ -40,7 +42,7 @@ module.exports = async (req, res) => {
       const services = (await L.listServices()).filter((s) => s.ativo);
       // Dias e horários editáveis vão junto (sem segredo nenhum): a
       // página monta o texto do topo e o calendário a partir deles.
-      return L.send(res, 200, { ok: true, startDate: cfg.startDate, whatsapp: cfg.whatsapp, whatsappDisplay: cfg.whatsappDisplay, address: cfg.address, festiveMode: !!cfg.festiveMode, pixKey: cfg.pixKey || '', pagamentoAutomatico: L.infiniteConfigurado(cfg), pixQrAtivo: L.mpConfigurado(cfg), schedule: cfg.schedule, scheduleExceptions: cfg.scheduleExceptions, horariosTexto: L.textoHorarios(cfg.schedule), services });
+      return L.send(res, 200, { ok: true, startDate: cfg.startDate, whatsapp: cfg.whatsapp, whatsappDisplay: cfg.whatsappDisplay, address: cfg.address, festiveMode: !!cfg.festiveMode, pixKey: cfg.pixKey || '', pagamentoAutomatico: L.infiniteConfigurado(cfg), pixQrAtivo: L.mpConfigurado(cfg), schedule: cfg.schedule, scheduleExceptions: cfg.scheduleExceptions, horariosTexto: L.textoHorarios(cfg.schedule), services, packages: (cfg.packages || []).filter((x) => x.ativo), regrasPacote: L.REGRAS_PACOTE });
     }
 
     if (req.method === 'GET' && action === 'photos') {
@@ -98,7 +100,24 @@ module.exports = async (req, res) => {
         } catch (e) {}
       }
       // Resposta enxuta, sem nome/telefone/nascimento da cliente.
-      return L.send(res, 200, { ok: true, pago: !!booking.pago, pagamento: booking.pagamento, servico: booking.servico, data: booking.data, hora: booking.hora, preco: booking.preco, valorOriginal: booking.valorOriginal || booking.preco, descontoCupom: booking.descontoCupom || 0, cupomCodigo: booking.cupomCodigo || '', cupomPercentual: booking.cupomPercentual || 0, valorAgora: booking.valorAgora, whatsapp: cfg.whatsapp });
+      return L.send(res, 200, { ok: true, pago: !!booking.pago, pagamento: booking.pagamento, servico: booking.servico, data: booking.data, hora: booking.hora, preco: booking.preco, valorOriginal: booking.valorOriginal || booking.preco, descontoCupom: booking.descontoCupom || 0, cupomCodigo: booking.cupomCodigo || '', cupomPercentual: booking.cupomPercentual || 0, valorAgora: booking.valorAgora, pacoteNome: booking.pacoteNome || '', pacoteTipo: booking.pacoteTipo || '', whatsapp: cfg.whatsapp });
+    }
+
+    // Pacote mensal: a cliente já preencheu os dados e escolheu um
+    // procedimento — ela tem crédito de pacote para ele? Só responde
+    // com a identidade completa batendo (nome + nascimento + WhatsApp);
+    // sem isso, nada sobre pacotes de ninguém é revelado.
+    if (req.method === 'POST' && action === 'check-package') {
+      const b = L.readBody(req);
+      const svc = b.servicoId ? await L.getService(String(b.servicoId)) : null;
+      if (!svc || !svc.ativo) return L.send(res, 200, { ok: true, temCredito: false });
+      const nome = String(b.nome || '').trim(), whats = L.normPhone(b.whatsapp), nasc = String(b.nascimento || '');
+      if (nome.split(/\s+/).length < 2 || whats.length < 10 || !/^\d{4}-\d{2}-\d{2}$/.test(nasc))
+        return L.send(res, 200, { ok: true, temCredito: false });
+      const r = await L.procurarPacoteParaCredito(nome, nasc, whats, svc.id, String(b.data || ''));
+      if (!r.ok) return L.send(res, 200, { ok: true, temCredito: false });
+      const sessao = r.pacote.sessoes.find((x) => x.servicoId === svc.id);
+      return L.send(res, 200, { ok: true, temCredito: true, pacoteId: r.pacote.id, pacoteNome: r.pacote.nome, restantes: sessao ? sessao.restantes : 0, validadeFim: r.pacote.validadeFim });
     }
 
     // Cupom de desconto: a cliente digita o código que a Mirian divulgou
@@ -128,9 +147,23 @@ module.exports = async (req, res) => {
       const b = L.readBody(req);
       const svc = await L.getService(String(b.servicoId || ''));
       if (!svc || !svc.ativo) return L.send(res, 400, { ok: false, error: 'Serviço inválido ou indisponível.' });
+      // Três caminhos: avulso (de sempre), compra de pacote mensal
+      // (TODAS as sessões agendadas agora, pagamento adiantado integral)
+      // e uso de crédito de pacote já pago (nada a pagar).
+      const comprarPacote = !!(b.comprarPacote || b.pacoteDefId);
+      const usarPacote = !comprarPacote && !!(b.usarPacote || b.pagamento === 'pacote_credito');
+      const defPacote = comprarPacote ? (cfg.packages || []).find((x) => x.id === String(b.pacoteDefId || b.comprarPacote || '') && x.ativo) : null;
+      if (comprarPacote && !defPacote)
+        return L.send(res, 400, { ok: false, error: 'Pacote mensal inválido ou indisponível.' });
+      if (comprarPacote && defPacote.primeiraSessaoServicoId !== svc.id)
+        return L.send(res, 400, { ok: false, error: 'A primeira sessão deste pacote é ' + defPacote.sessoes[0].servicoNome + '.' });
+      if (comprarPacote && !['pix_integral', 'cartao_integral'].includes(b.pagamento))
+        return L.send(res, 400, { ok: false, error: 'O pacote mensal é pago adiantado, no Pix integral ou no cartão de crédito.' });
+      if ((comprarPacote || usarPacote) && L.normalizarCodigoCupom(b.cupomCodigo))
+        return L.send(res, 400, { ok: false, error: 'Cupom de desconto não acumula com pacote mensal. Apague o código para continuar.' });
       if (cfg.festiveMode && b.pagamento === 'pagar_no_dia')
         return L.send(res, 400, { ok: false, error: 'No modo festivo, a reserva é com pagamento antecipado (Pix sinal de 50%, Pix integral ou cartão de crédito).' });
-      if (!['pix_sinal', 'pix_integral', 'cartao_integral', 'pagar_no_dia'].includes(b.pagamento))
+      if (!usarPacote && !['pix_sinal', 'pix_integral', 'cartao_integral', 'pagar_no_dia'].includes(b.pagamento))
         return L.send(res, 400, { ok: false, error: 'Forma de pagamento inválida.' });
       // Cartão de crédito só existe com o pagamento automático ligado:
       // sem InfinitePay configurada não há como cobrar, então recusa aqui
@@ -158,44 +191,143 @@ module.exports = async (req, res) => {
       if (data === L.cuiabaTodayStr() && hora <= L.cuiabaNowStr())
         return L.send(res, 400, { ok: false, error: 'Esse horário de hoje já passou. Escolha outro horário.' });
 
+      // Compra de pacote: todas as sessões vêm agendadas de uma vez,
+      // em ordem e com espaçamento mínimo. Cada dia/horário passa pela
+      // mesma conferência do avulso (agenda, bloqueio, passado).
+      let sessoesPacote = null;
+      if (comprarPacote) {
+        const vSessoes = L.validarSessoesPacote(defPacote, b.pacoteSessoes);
+        if (!vSessoes.ok) return L.send(res, 400, { ok: false, error: vSessoes.error });
+        sessoesPacote = vSessoes.sessoes;
+        if (sessoesPacote[0].data !== data || sessoesPacote[0].hora !== hora)
+          return L.send(res, 400, { ok: false, error: 'A primeira sessão do pacote precisa ser o dia e horário escolhidos.' });
+        for (const sessao of sessoesPacote) {
+          if (sessao.data < L.cuiabaTodayStr() || sessao.data < cfg.startDate)
+            return L.send(res, 400, { ok: false, error: 'A sessão "' + sessao.rotulo + '" está num dia que já passou ou antes do início dos atendimentos.' });
+          if (await L.isBlockedDate(sessao.data))
+            return L.send(res, 400, { ok: false, error: 'O dia da sessão "' + sessao.rotulo + '" está indisponível — a Mirian não atende nessa data. Escolha outro dia.' });
+          if (!L.horariosDoDia(cfg, sessao.data).includes(sessao.hora))
+            return L.send(res, 400, { ok: false, error: 'Horário indisponível no dia da sessão "' + sessao.rotulo + '". Escolha um dos horários de atendimento.' });
+          if (sessao.data === L.cuiabaTodayStr() && sessao.hora <= L.cuiabaNowStr())
+            return L.send(res, 400, { ok: false, error: 'O horário de hoje da sessão "' + sessao.rotulo + '" já passou. Escolha outro horário.' });
+          sessao.slots = L.slotsOcupadosVisita(cfg, sessao.data, sessao.hora, sessao.duracaoMin);
+          if (!sessao.slots.length)
+            return L.send(res, 400, { ok: false, error: 'A sessão "' + sessao.rotulo + '" dura cerca de 3h30 (mão + pé) e não cabe começando às ' + sessao.hora + ' nesse dia. Escolha um horário mais cedo.' });
+        }
+      }
+
       // Cupom de desconto (opcional): conferido de novo aqui, no
       // servidor — código ativo, dia do agendamento dentro do período
       // e limite de usos. Cupom inválido recusa a reserva com
       // explicação: nunca cobra o valor cheio de quem digitou um
       // código esperando o desconto.
-      const vCupom = await L.validarCupomParaReserva(cfg, b.cupomCodigo, data, svc);
+      // Crédito de pacote: confere identidade, validade e saldo no
+      // servidor antes de bloquear o horário.
+      let pacoteCredito = null;
+      if (usarPacote) {
+        const rPacote = await L.procurarPacoteParaCredito(nome, nasc, whats, svc.id, data, b.pacoteId ? String(b.pacoteId) : '');
+        if (!rPacote.ok) return L.send(res, 400, { ok: false, error: rPacote.error });
+        pacoteCredito = rPacote.pacote;
+      }
+      const vCupom = comprarPacote || usarPacote ? { ok: true, cupom: null, descontoPercentual: 0 }
+        : await L.validarCupomParaReserva(cfg, b.cupomCodigo, data, svc);
       if (!vCupom.ok) return L.send(res, 400, { ok: false, error: vCupom.error });
       const cupom = vCupom.cupom;
 
       // Preço SEMPRE do servidor — nunca do que veio do navegador.
-      // Primeiro o cupom sobre o preço do procedimento; depois as
-      // regras de sempre sobre o valor com cupom: sinal 50%, Pix
-      // integral é o valor com cupom exato (os 5% do Pix não somam com
-      // cupom), cartão e pagar no dia são o valor com cupom.
-      const valores = L.calcularValores(svc.preco, cupom ? vCupom.descontoPercentual : 0, b.pagamento);
+      // Avulso: cupom primeiro e valor final (sem somar os 5% do Pix);
+      // sem cupom, Pix integral tem 5%. Compra de pacote: preço do
+      // pacote é o final (sem cupom, sem 5% do Pix). Crédito: 0.
+      const valores = comprarPacote
+        ? { valorOriginal: defPacote.precoDe, preco: defPacote.preco, descontoCupom: 0, valorAgora: defPacote.preco }
+        : usarPacote
+          ? { valorOriginal: svc.preco, preco: 0, descontoCupom: 0, valorAgora: 0 }
+          : L.calcularValores(svc.preco, cupom ? vCupom.descontoPercentual : 0, b.pagamento);
       const preco = valores.preco;
       const valorAgora = valores.valorAgora;
+      const pagamentoFinal = usarPacote ? 'pacote_credito' : b.pagamento;
       const id = L.uid();
 
       // BLOQUEIO ATÔMICO: só uma reserva consegue gravar a chave do horário.
       // SET NX do Redis: se a chave já existe, devolve null e a reserva é recusada.
-      const claimed = await L.kv.set('slot:' + data + '|' + hora, id, { nx: true });
-      if (!claimed) return L.send(res, 409, { ok: false, error: 'Esse horário acabou de ser reservado por outra cliente. Escolha outro horário.' });
+      const idsReservas = comprarPacote ? sessoesPacote.map((_, i) => (i === 0 ? id : L.uid())) : [id];
+      const slotsParaBloquear = comprarPacote ? sessoesPacote.flatMap((x) => (x.slots || [x.hora]).map((h) => x.data + '|' + h)) : [data + '|' + hora];
+      const donoDoSlot = comprarPacote ? sessoesPacote.flatMap((x, i) => (x.slots || [x.hora]).map(() => idsReservas[i])) : [id];
+      const slotsBloqueados = [];
+      for (let i = 0; i < slotsParaBloquear.length; i++) {
+        const claimed = await L.kv.set('slot:' + slotsParaBloquear[i], donoDoSlot[i], { nx: true });
+        if (!claimed) {
+          for (const chave of slotsBloqueados) await L.kv.del('slot:' + chave);
+          const rotulo = comprarPacote ? ' da sessão "' + (sessoesPacote[idsReservas.indexOf(donoDoSlot[i])] || {}).rotulo + '"' : '';
+          return L.send(res, 409, { ok: false, error: 'O horário' + rotulo + ' acabou de ser reservado por outra cliente. Escolha outro horário.' });
+        }
+        slotsBloqueados.push(slotsParaBloquear[i]);
+      }
+      const liberarSlots = async () => { for (const chave of slotsBloqueados) await L.kv.del('slot:' + chave); };
 
       // Consome um uso do cupom (atômico): se o limite acabou de ser
       // atingido por outra cliente, libera o horário e recusa.
       if (cupom) {
         const uso = await L.consumirUsoCupom(cupom);
         if (!uso.ok) {
-          await L.kv.del('slot:' + data + '|' + hora);
+          await liberarSlots();
           return L.send(res, 400, { ok: false, error: uso.error });
         }
       }
 
-      const booking = { id, data, hora, servicoId: svc.id, servico: svc.nome, preco, valorOriginal: valores.valorOriginal, descontoCupom: valores.descontoCupom, cupomId: cupom ? cupom.id : '', cupomCodigo: cupom ? cupom.codigo : '', cupomPercentual: cupom ? vCupom.descontoPercentual : 0, nome, whatsapp: whats, nascimento: nasc, pagamento: b.pagamento, valorAgora, status: 'confirmado', pago: false, eventId: '', cancelado: false, criadoEm: new Date().toISOString() };
-      await L.saveBooking(booking);
+      // Pacote: na compra, cria o pacote vendido e consome a primeira
+      // sessão; no crédito, consome um crédito (atômico). Se algo
+      // falhar, libera o horário (e o uso do cupom, se houver).
+      let pacote = pacoteCredito;
+      if (comprarPacote) {
+        pacote = await L.criarPacoteVendido(defPacote, { nome, whatsapp: whats, nascimento: nasc, pagamento: pagamentoFinal, pago: false, validadeInicio: data, validadeFim: sessoesPacote[sessoesPacote.length - 1].data, compraBookingId: id, origem: 'site' });
+      }
+      if (pacote) {
+        const paraConsumir = comprarPacote ? sessoesPacote.flatMap((x) => x.servicoIds) : [svc.id];
+        for (const servicoIdConsumo of paraConsumir) {
+          const consumo = await L.consumirCreditoPacote(pacote, servicoIdConsumo);
+          if (!consumo.ok) {
+            await liberarSlots();
+            if (cupom) await L.devolverUsoCupom({ cupomId: cupom.id });
+            if (comprarPacote) { const bruto = await L.getPackageBruto(pacote.id); if (bruto) { bruto.cancelado = true; await L.savePackage(bruto); } }
+            return L.send(res, 400, { ok: false, error: consumo.error });
+          }
+        }
+      }
+      // Uma reserva por sessão: a primeira carrega o valor do pacote
+      // (compra); as outras são crédito (preço 0, acompanham o
+      // pagamento da compra). Avulso/crédito solto: uma reserva só.
+      const servicosPorId = {};
+      for (const sv of await L.listServices()) servicosPorId[sv.id] = sv;
+      const listaSessoes = comprarPacote ? sessoesPacote : [{ servicoId: svc.id, servicoIds: [svc.id], servicoNome: svc.nome, rotulo: '', data, hora, duracaoMin: L.DURACAO_VISITA_SIMPLES, slots: [hora] }];
+      const bookings = listaSessoes.map((sessao, i) => {
+        const svcSessao = servicosPorId[sessao.servicoId] || svc;
+        const ehCompra = comprarPacote && i === 0;
+        const nomesSessao = (sessao.servicoIds || [sessao.servicoId]).map((sid) => (servicosPorId[sid] || {}).nome || sid);
+        const duracaoMin = sessao.duracaoMin || L.DURACAO_VISITA_SIMPLES;
+        return { id: idsReservas[i], data: sessao.data, hora: sessao.hora, servicoId: svcSessao.id,
+          servicoIds: sessao.servicoIds || [sessao.servicoId], servico: nomesSessao.join(' + '),
+          duracaoMin, fim: L.horarioDeMinutos(L.minutosDoHorario(sessao.hora) + duracaoMin),
+          slotsBloqueados: (sessao.slots || [sessao.hora]).map((h) => sessao.data + '|' + h),
+          preco: ehCompra || !comprarPacote ? preco : 0,
+          valorOriginal: ehCompra || !comprarPacote ? valores.valorOriginal : svcSessao.preco,
+          descontoCupom: i === 0 ? valores.descontoCupom : 0,
+          cupomId: i === 0 && cupom ? cupom.id : '', cupomCodigo: i === 0 && cupom ? cupom.codigo : '', cupomPercentual: i === 0 && cupom ? vCupom.descontoPercentual : 0,
+          nome, whatsapp: whats, nascimento: nasc,
+          pagamento: comprarPacote && i > 0 ? 'pacote_credito' : pagamentoFinal,
+          valorAgora: i === 0 ? valorAgora : 0, status: 'confirmado', pago: usarPacote, eventId: '', cancelado: false, criadoEm: new Date().toISOString(),
+          pacoteId: pacote ? pacote.id : '', pacoteDefId: pacote ? pacote.pacoteDefId : '', pacoteNome: pacote ? pacote.nome : '',
+          pacoteTipo: ehCompra ? 'compra' : pacote ? 'credito' : '', pacoteSessaoRotulo: sessao.rotulo || '',
+          pacoteSessaoNumero: pacote ? i + 1 : 0, pacoteTotalVisitas: pacote ? listaSessoes.length : 0, pacoteValorTotal: pacote ? pacote.preco : 0,
+          pacoteCreditoConsumido: !!pacote, pacoteCreditoDevolvido: false,
+          descontoPacote: ehCompra ? defPacote.economia : 0, pacoteValidadeFim: pacote ? pacote.validadeFim : '' };
+      });
+      const booking = bookings[0];
+      for (const bk of bookings) await L.saveBooking(bk);
       let calendarOk = false;
-      try { const evId = await L.createCalendarEvent(cfg, booking); if (evId) { booking.eventId = evId; await L.saveBooking(booking); calendarOk = true; } } catch (e) { calendarOk = false; }
+      for (const bk of bookings) {
+        try { const evId = await L.createCalendarEvent(cfg, bk); if (evId) { bk.eventId = evId; await L.saveBooking(bk); if (bk === booking) calendarOk = true; } } catch (e) {}
+      }
       // Avisa a Mirian no celular (push). Melhor esforço, com limite de
       // 2,5 s: se falhar ou demorar, a reserva já está salva e a resposta
       // não espera — o agendamento nunca falha por causa da notificação.
@@ -209,7 +341,7 @@ module.exports = async (req, res) => {
       // Cartão de crédito continua sempre no checkout da InfinitePay.
       let paymentUrl = '';
       let pixQr = null;
-      const ehPix = b.pagamento === 'pix_sinal' || b.pagamento === 'pix_integral';
+      const ehPix = pagamentoFinal === 'pix_sinal' || pagamentoFinal === 'pix_integral';
       if (ehPix && L.mpConfigurado(cfg)) {
         try {
           pixQr = await L.criarPixMercadoPago(cfg, booking, L.originFromReq(req));
@@ -220,13 +352,13 @@ module.exports = async (req, res) => {
           }
         } catch (e) { pixQr = null; }
       }
-      if (!pixQr && (ehPix || b.pagamento === 'cartao_integral') && L.infiniteConfigurado(cfg)) {
+      if (!pixQr && (ehPix || pagamentoFinal === 'cartao_integral') && L.infiniteConfigurado(cfg)) {
         try {
           paymentUrl = await L.criarLinkInfinitePay(cfg, booking, L.originFromReq(req));
           if (paymentUrl) { booking.paymentLink = paymentUrl; await L.saveBooking(booking); }
         } catch (e) { paymentUrl = ''; }
       }
-      return L.send(res, 200, { ok: true, bookingId: id, servico: svc.nome, preco, valorOriginal: valores.valorOriginal, descontoCupom: valores.descontoCupom, cupomCodigo: booking.cupomCodigo, cupomPercentual: booking.cupomPercentual, valorAgora, pagamento: b.pagamento, pixKey: cfg.pixKey || '', paymentUrl, pixQr, calendarOk, whatsapp: cfg.whatsapp });
+      return L.send(res, 200, { ok: true, bookingId: id, servico: svc.nome, preco, valorOriginal: valores.valorOriginal, descontoCupom: valores.descontoCupom, cupomCodigo: booking.cupomCodigo, cupomPercentual: booking.cupomPercentual, valorAgora, pagamento: pagamentoFinal, pacoteId: booking.pacoteId, pacoteNome: booking.pacoteNome, pacoteTipo: booking.pacoteTipo, descontoPacote: booking.descontoPacote, pacoteValidadeFim: booking.pacoteValidadeFim, pacoteSessoes: bookings.map((bk) => ({ bookingId: bk.id, rotulo: bk.pacoteSessaoRotulo, servico: bk.servico, data: bk.data, hora: bk.hora })), pixKey: cfg.pixKey || '', paymentUrl, pixQr, calendarOk, whatsapp: cfg.whatsapp });
     }
 
     // QR Code expirou sem pagamento: gera um código novo para a MESMA

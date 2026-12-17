@@ -66,6 +66,9 @@ const DEFAULT_CONFIG = {
   // cupom fica numa chave própria do KV (coupon:uses:<id>) para o
   // incremento ser atômico e o limite de usos nunca passar.
   coupons: '[]',
+  // Pacotes mensais (JSON): definições editáveis na aba Pacotes
+  // (preço, de e ativo). Vazio/ausente = definições padrão abaixo.
+  packages: '[]',
 };
 
 const SERVICES_SEED = [
@@ -73,6 +76,7 @@ const SERVICES_SEED = [
   { id: 'along-simples', nome: 'Alongamento Simples', preco: 140, ehManutencao: false, ativo: true },
   { id: 'blindagem', nome: 'Blindagem', preco: 90, ehManutencao: false, ativo: true },
   { id: 'esmalte-gel', nome: 'Esmaltação em Gel', preco: 60, ehManutencao: false, ativo: true },
+  { id: 'esmalte-gel-pe', nome: 'Esmaltação em Gel — Pé', preco: 60, ehManutencao: false, ativo: true },
   { id: 'manut-nailart', nome: 'Manutenção + Nail Art', preco: 140, ehManutencao: true, ativo: true },
   { id: 'manut-simples', nome: 'Manutenção Simples', preco: 120, ehManutencao: true, ativo: true },
   { id: 'remocao-gel', nome: 'Remoção de esmaltação em gel', preco: 50, ehManutencao: false, ativo: true },
@@ -460,12 +464,285 @@ function calcularValores(precoOriginal, descontoPercentual, pagamento) {
   return { valorOriginal: original, preco, descontoCupom, valorAgora };
 }
 
+// ---- Pacotes mensais ----
+// A cliente compra o pacote pagando o valor cheio do pacote adiantado
+// (Pix integral ou cartão; sem cupom e sem os 5% do Pix, porque o
+// pacote já tem desconto) e agenda a primeira sessão na compra. As
+// sessões restantes viram créditos ligados à identidade completa dela
+// (nome + nascimento + WhatsApp): ao agendar um procedimento coberto,
+// o site oferece "Usar meu pacote" e não cobra nada de novo. Validade
+// de 40 dias a partir da primeira sessão, pessoal e intransferível.
+// A receita entra uma vez só, na compra (a reserva da primeira sessão
+// carrega o valor do pacote); sessões de crédito têm preço 0 para não
+// contar duas vezes no dashboard/finanças. As sessões contam para a
+// fidelidade como qualquer agendamento finalizado.
+// Definições (o que está à venda) ficam na config (packages) e a Mirian
+// edita preço/de/ativo na aba Pacotes; o pacote vendido guarda uma
+// cópia (snapshot) do preço e das sessões, então editar a definição
+// nunca muda o pacote de quem já comprou.
+// Pacotes mensais. "visitas" é o que a cliente agenda na compra (todas
+// de uma vez); visita mão+pé tem DOIS procedimentos na mesma visita e
+// dura 3h30 (210 min) — bloqueia todos os horários sobrepostos.
+// "sessoes" são os créditos por procedimento (cancelar uma visita
+// devolve os créditos dela para remarcar dentro da validade).
+const DURACAO_VISITA_SIMPLES = 120; // 1h30–2h (bloco de 2h no calendário)
+const DURACAO_VISITA_MAO_PE = 210; // 3h30 (até ~4h; 18:30 + 3h30 = 22:00)
+const PACOTES_PADRAO = [
+  { id: 'pacote-along-nailart', nome: 'Pacote Alongamento + Nail Art', categoria: 'Alongamento (mão)', conteudo: 'Aplicação de Alongamento + Nail Art + 2 manutenções com nail art', precoDe: 450, preco: 399, ativo: true, validadeDias: 40,
+    sessoes: [{ servicoId: 'along-nailart', servicoNome: 'Alongamento + Nail Art', quantidade: 1 }, { servicoId: 'manut-nailart', servicoNome: 'Manutenção + Nail Art', quantidade: 2 }],
+    visitas: [{ rotulo: 'Aplicação', servicoIds: ['along-nailart'] }, { rotulo: '1ª manutenção', servicoIds: ['manut-nailart'] }, { rotulo: '2ª manutenção', servicoIds: ['manut-nailart'] }] },
+  { id: 'pacote-along-simples', nome: 'Pacote Alongamento Simples', categoria: 'Alongamento (mão)', conteudo: 'Aplicação de Alongamento Simples + 2 manutenções simples', precoDe: 380, preco: 339, ativo: true, validadeDias: 40,
+    sessoes: [{ servicoId: 'along-simples', servicoNome: 'Alongamento Simples', quantidade: 1 }, { servicoId: 'manut-simples', servicoNome: 'Manutenção Simples', quantidade: 2 }],
+    visitas: [{ rotulo: 'Aplicação', servicoIds: ['along-simples'] }, { rotulo: '1ª manutenção', servicoIds: ['manut-simples'] }, { rotulo: '2ª manutenção', servicoIds: ['manut-simples'] }] },
+  { id: 'pacote-blindagem', nome: 'Pacote Blindagem', categoria: 'Mão', conteudo: '2 sessões de Blindagem no mês', precoDe: 160, preco: 144, ativo: true, validadeDias: 40,
+    sessoes: [{ servicoId: 'blindagem', servicoNome: 'Blindagem', quantidade: 2 }],
+    visitas: [{ rotulo: 'Sessão 1', servicoIds: ['blindagem'] }, { rotulo: 'Sessão 2', servicoIds: ['blindagem'] }] },
+  { id: 'pacote-esmalte-gel', nome: 'Pacote Esmaltação em Gel', categoria: 'Mão', conteudo: '2 sessões de Esmaltação em Gel (mão) no mês', precoDe: 120, preco: 108, ativo: true, validadeDias: 40,
+    sessoes: [{ servicoId: 'esmalte-gel', servicoNome: 'Esmaltação em Gel', quantidade: 2 }],
+    visitas: [{ rotulo: 'Sessão 1', servicoIds: ['esmalte-gel'] }, { rotulo: 'Sessão 2', servicoIds: ['esmalte-gel'] }] },
+  { id: 'pacote-esmalte-mao-pe', nome: 'Pacote Esmaltação em Gel — Mão + Pé', categoria: 'Mão + pé', conteudo: '2 visitas de Esmaltação em Gel mão + pé (os dois procedimentos na mesma visita, cerca de 3h30 a 4h por visita)', precoDe: 240, preco: 216, ativo: true, validadeDias: 40,
+    sessoes: [{ servicoId: 'esmalte-gel', servicoNome: 'Esmaltação em Gel', quantidade: 2 }, { servicoId: 'esmalte-gel-pe', servicoNome: 'Esmaltação em Gel — Pé', quantidade: 2 }],
+    visitas: [{ rotulo: 'Visita 1 (mão + pé)', servicoIds: ['esmalte-gel', 'esmalte-gel-pe'] }, { rotulo: 'Visita 2 (mão + pé)', servicoIds: ['esmalte-gel', 'esmalte-gel-pe'] }] },
+  { id: 'pacote-blindagem-pe', nome: 'Pacote Blindagem + Pé', categoria: 'Mão + pé', conteudo: '2 visitas de Blindagem (mão) + Esmaltação em Gel (pé) na mesma visita, cerca de 3h30 a 4h por visita', precoDe: 280, preco: 252, ativo: true, validadeDias: 40,
+    sessoes: [{ servicoId: 'blindagem', servicoNome: 'Blindagem', quantidade: 2 }, { servicoId: 'esmalte-gel-pe', servicoNome: 'Esmaltação em Gel — Pé', quantidade: 2 }],
+    visitas: [{ rotulo: 'Visita 1 (mão + pé)', servicoIds: ['blindagem', 'esmalte-gel-pe'] }, { rotulo: 'Visita 2 (mão + pé)', servicoIds: ['blindagem', 'esmalte-gel-pe'] }] },
+  { id: 'pacote-along-nailart-pe', nome: 'Pacote Alongamento + Nail Art + Pé', categoria: 'Alongamento (mão + pé)', conteudo: 'Aplicação de Alongamento + Nail Art + 2 manutenções com nail art, com Esmaltação em Gel no pé nas 2 visitas de manutenção (visita de manutenção mão + pé: cerca de 3h30 a 4h)', precoDe: 570, preco: 513, ativo: true, validadeDias: 40,
+    sessoes: [{ servicoId: 'along-nailart', servicoNome: 'Alongamento + Nail Art', quantidade: 1 }, { servicoId: 'manut-nailart', servicoNome: 'Manutenção + Nail Art', quantidade: 2 }, { servicoId: 'esmalte-gel-pe', servicoNome: 'Esmaltação em Gel — Pé', quantidade: 2 }],
+    visitas: [{ rotulo: 'Aplicação', servicoIds: ['along-nailart'] }, { rotulo: '1ª manutenção + pé', servicoIds: ['manut-nailart', 'esmalte-gel-pe'] }, { rotulo: '2ª manutenção + pé', servicoIds: ['manut-nailart', 'esmalte-gel-pe'] }] },
+  { id: 'pacote-along-simples-pe', nome: 'Pacote Alongamento Simples + Pé', categoria: 'Alongamento (mão + pé)', conteudo: 'Aplicação de Alongamento Simples + 2 manutenções simples, com Esmaltação em Gel no pé nas 2 visitas de manutenção (visita de manutenção mão + pé: cerca de 3h30 a 4h)', precoDe: 500, preco: 450, ativo: true, validadeDias: 40,
+    sessoes: [{ servicoId: 'along-simples', servicoNome: 'Alongamento Simples', quantidade: 1 }, { servicoId: 'manut-simples', servicoNome: 'Manutenção Simples', quantidade: 2 }, { servicoId: 'esmalte-gel-pe', servicoNome: 'Esmaltação em Gel — Pé', quantidade: 2 }],
+    visitas: [{ rotulo: 'Aplicação', servicoIds: ['along-simples'] }, { rotulo: '1ª manutenção + pé', servicoIds: ['manut-simples', 'esmalte-gel-pe'] }, { rotulo: '2ª manutenção + pé', servicoIds: ['manut-simples', 'esmalte-gel-pe'] }] },
+  { id: 'pacote-manut-nailart-pe', nome: 'Pacote Manutenção + Nail Art + Pé', categoria: 'Só manutenção (mão + pé)', conteudo: '2 manutenções com nail art + 2 Esmaltações em Gel no pé, mão + pé na mesma visita (cerca de 3h30 a 4h por visita). Para quem já tem alongamento.', precoDe: 400, preco: 360, ativo: true, validadeDias: 40,
+    sessoes: [{ servicoId: 'manut-nailart', servicoNome: 'Manutenção + Nail Art', quantidade: 2 }, { servicoId: 'esmalte-gel-pe', servicoNome: 'Esmaltação em Gel — Pé', quantidade: 2 }],
+    visitas: [{ rotulo: '1ª manutenção + pé', servicoIds: ['manut-nailart', 'esmalte-gel-pe'] }, { rotulo: '2ª manutenção + pé', servicoIds: ['manut-nailart', 'esmalte-gel-pe'] }] },
+  { id: 'pacote-manut-simples-pe', nome: 'Pacote Manutenção Simples + Pé', categoria: 'Só manutenção (mão + pé)', conteudo: '2 manutenções simples + 2 Esmaltações em Gel no pé, mão + pé na mesma visita (cerca de 3h30 a 4h por visita). Para quem já tem alongamento.', precoDe: 360, preco: 324, ativo: true, validadeDias: 40,
+    sessoes: [{ servicoId: 'manut-simples', servicoNome: 'Manutenção Simples', quantidade: 2 }, { servicoId: 'esmalte-gel-pe', servicoNome: 'Esmaltação em Gel — Pé', quantidade: 2 }],
+    visitas: [{ rotulo: '1ª manutenção + pé', servicoIds: ['manut-simples', 'esmalte-gel-pe'] }, { rotulo: '2ª manutenção + pé', servicoIds: ['manut-simples', 'esmalte-gel-pe'] }] },
+];
+const REGRAS_PACOTE = 'Você já agenda o dia e o horário de todas as sessões na compra do pacote. Pagamento adiantado no Pix ou cartão. Validade de 40 dias a partir da primeira sessão (cobrindo as sessões agendadas). Pacote pessoal e intransferível. Falta sem aviso conta como sessão usada. Cupom de desconto não acumula com pacote. Se acontecer algum imprevisto, fale com a Mirian no WhatsApp para ver a possibilidade de trocar o dia ou o horário de uma sessão. Visita mão + pé dura cerca de 3h30 a 4h.';
+// Definições válidas: as padrão, com preço/de/ativo que a Mirian editou
+// por cima (casando pelo id). Conteúdo/sessões são fixos nesta versão.
+function duracaoVisita(servicoIds) { return (servicoIds || []).length > 1 ? DURACAO_VISITA_MAO_PE : DURACAO_VISITA_SIMPLES; }
+function normalizarDefinicoesPacotes(bruto) {
+  const salvo = parseJsonSeguro(bruto, []);
+  const porId = {};
+  if (Array.isArray(salvo)) for (const d of salvo) if (d && d.id) porId[String(d.id)] = d;
+  return PACOTES_PADRAO.map((padrao) => {
+    const editado = porId[padrao.id] || {};
+    const preco = Number(editado.preco) > 0 ? money(editado.preco) : padrao.preco;
+    const precoDe = Number(editado.precoDe) > 0 ? money(editado.precoDe) : padrao.precoDe;
+    return { ...padrao, preco, precoDe, economia: money(Math.max(0, precoDe - preco)),
+      ativo: editado.ativo !== false && editado.ativo !== 'false',
+      visitas: padrao.visitas.map((v) => ({ ...v, duracaoMin: duracaoVisita(v.servicoIds) })),
+      primeiraSessaoServicoId: padrao.visitas[0].servicoIds[0],
+      totalSessoes: padrao.sessoes.reduce((t, x) => t + x.quantidade, 0),
+      totalVisitas: padrao.visitas.length };
+  });
+}
+async function salvarDefinicoesPacotes(defs) {
+  await setConfig('packages', JSON.stringify(defs.map((d) => ({ id: d.id, preco: d.preco, precoDe: d.precoDe, ativo: d.ativo }))));
+}
+const minutosDoHorario = (hora) => { const p = String(hora).split(':'); return Number(p[0]) * 60 + Number(p[1] || 0); };
+const horarioDeMinutos = (min) => String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0');
+// Horários de atendimento que uma visita ocupa: todos os inícios de
+// horário dentro do intervalo [início, início+duração). Visita simples
+// ocupa só o próprio horário (como sempre foi); mão+pé de 3h30 às
+// 18:30 ocupa 18:30 e 20:00. Devolve [] se não cabe no dia: o fim
+// precisa ser até o fechamento (último horário + 2h, ex.: 22:00).
+function slotsOcupadosVisita(cfg, data, hora, duracaoMin) {
+  const horarios = horariosDoDia(cfg, data);
+  if (!horarios.includes(hora)) return [];
+  const inicio = minutosDoHorario(hora);
+  const fim = inicio + (duracaoMin || DURACAO_VISITA_SIMPLES);
+  const fechamento = Math.max(...horarios.map(minutosDoHorario)) + DURACAO_VISITA_SIMPLES;
+  if (fim > fechamento) return [];
+  return horarios.filter((h) => { const m = minutosDoHorario(h); return m >= inicio && m < fim; });
+}
+function rotulosSessoesPacote(def) { return def.visitas.map((v) => v.rotulo); }
+function sessoesEsperadasPacote(def) {
+  return def.visitas.map((v) => ({ servicoId: v.servicoIds[0], servicoIds: v.servicoIds, rotulo: v.rotulo, duracaoMin: duracaoVisita(v.servicoIds) }));
+}
+const diasEntre = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 86400000);
+// Todas as visitas agendadas na compra, em ordem, com espaçamento
+// mínimo (alongamento/manutenção: 10 dias entre visitas, ideal 15–20
+// na manutenção; blindagem/esmaltação: 7 dias). A validade cobre a
+// última visita agendada, mesmo que passe um pouco dos 40 dias.
+function validarSessoesPacote(def, entrada) {
+  const esperadas = sessoesEsperadasPacote(def);
+  if (!Array.isArray(entrada) || entrada.length !== esperadas.length)
+    return { ok: false, error: 'Escolha o dia e o horário de todas as ' + esperadas.length + ' sessões do pacote para continuar.' };
+  const minimo = /along|manut/.test(def.id) ? 10 : 7;
+  const sessoes = [];
+  const slots = new Set();
+  for (let i = 0; i < esperadas.length; i++) {
+    const e = entrada[i] || {};
+    const data = String(e.data || ''), hora = String(e.hora || '');
+    const idsEntrada = Array.isArray(e.servicoIds) ? e.servicoIds.map(String) : e.servicoId ? [String(e.servicoId)] : null;
+    if (idsEntrada && idsEntrada.join(',') !== esperadas[i].servicoIds.join(','))
+      return { ok: false, error: 'As sessões do pacote precisam ser agendadas na ordem: ' + esperadas.map((x) => x.rotulo).join(', ') + '.' };
+    if (!DATA_RE.test(data) || !HORARIO_RE.test(hora))
+      return { ok: false, error: 'Escolha o dia e o horário da sessão "' + esperadas[i].rotulo + '".' };
+    const chave = data + '|' + hora;
+    if (slots.has(chave)) return { ok: false, error: 'Duas sessões do pacote não podem ser no mesmo dia e horário.' };
+    slots.add(chave);
+    if (i > 0) {
+      const diff = diasEntre(sessoes[i - 1].data, data);
+      if (diff < minimo)
+        return { ok: false, error: 'A sessão "' + esperadas[i].rotulo + '" precisa ser pelo menos ' + minimo + ' dias depois da anterior' + (/along|manut/.test(def.id) ? ' (o ideal da manutenção é de 15 a 20 dias)' : '') + '. Escolha um dia mais para frente.' };
+    }
+    sessoes.push({ ...esperadas[i], data, hora });
+  }
+  return { ok: true, sessoes, validadeInicio: sessoes[0].data, validadeFim: sessoes[sessoes.length - 1].data };
+}
+// Libera todos os horários que a reserva bloqueia (visita mão+pé
+// bloqueia dois; reserva comum, um).
+async function liberarSlotsReserva(booking) {
+  const slots = Array.isArray(booking.slotsBloqueados) && booking.slotsBloqueados.length
+    ? booking.slotsBloqueados : [booking.data + '|' + booking.hora];
+  for (const chave of slots) await kv.del('slot:' + chave);
+}
+const identidadeCliente = (nome, nascimento, whatsapp) => normName(nome) + '|' + String(nascimento || '') + '|' + normPhone(whatsapp);
+function somarDias(iso, dias) {
+  const d = parseDate(iso); d.setDate(d.getDate() + dias);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+const chaveUsosPacote = (pacoteId, servicoId) => 'package:used:' + pacoteId + ':' + servicoId;
+async function usosPacote(pacoteId, servicoId) { return Number(await kv.get(chaveUsosPacote(pacoteId, servicoId))) || 0; }
+// Pacote vendido enriquecido: sessões usadas/restantes pelos contadores
+// atômicos do KV e status calculado (cancelado / aguardando pagamento /
+// expirado / esgotado / ativo).
+async function enriquecerPacote(pacote) {
+  if (!pacote) return null;
+  const sessoes = [];
+  let restantesTotal = 0, usadasTotal = 0;
+  for (const s of pacote.sessoes || []) {
+    const usadas = Math.min(s.quantidade, await usosPacote(pacote.id, s.servicoId));
+    const restantes = Math.max(0, s.quantidade - usadas);
+    restantesTotal += restantes; usadasTotal += usadas;
+    sessoes.push({ ...s, usadas, restantes });
+  }
+  const hoje = cuiabaTodayStr();
+  const status = pacote.cancelado ? 'cancelado'
+    : !pacote.pago ? 'aguardando_pagamento'
+    : restantesTotal <= 0 ? 'esgotado'
+    : pacote.validadeFim && hoje > pacote.validadeFim ? 'expirado' : 'ativo';
+  return { ...pacote, sessoes, restantesTotal, usadasTotal, status };
+}
+async function getPackage(id) { const p = await kv.get('package:' + id); return p ? enriquecerPacote(p) : null; }
+async function getPackageBruto(id) { return kv.get('package:' + id); }
+async function savePackage(pacote) {
+  const { sessoes, restantesTotal, usadasTotal, status, ...bruto } = pacote;
+  bruto.sessoes = (sessoes || []).map(({ servicoId, servicoNome, quantidade }) => ({ servicoId, servicoNome, quantidade }));
+  await kv.set('package:' + bruto.id, bruto);
+  await kv.sadd('packages:ids', bruto.id);
+}
+async function listPackages() {
+  const ids = (await kv.smembers('packages:ids')) || [];
+  const out = [];
+  for (const id of ids) { const p = await kv.get('package:' + id); if (p) out.push(await enriquecerPacote(p)); }
+  out.sort((a, b) => String(b.criadoEm || '').localeCompare(String(a.criadoEm || '')));
+  return out;
+}
+// Cria o pacote vendido (snapshot da definição). validadeInicio é o dia
+// da primeira sessão (na compra pelo site) ou o dia que a Mirian
+// escolher no cadastro manual; validade de 40 dias contando esse dia.
+async function criarPacoteVendido(def, dados) {
+  const inicio = DATA_RE.test(String(dados.validadeInicio || '')) ? String(dados.validadeInicio) : cuiabaTodayStr();
+  const pacote = {
+    id: uid(), pacoteDefId: def.id, nome: def.nome, conteudo: def.conteudo,
+    preco: def.preco, precoDe: def.precoDe, economia: def.economia,
+    sessoes: def.sessoes.map((s) => ({ ...s })),
+    clienteNome: dados.nome, whatsapp: normPhone(dados.whatsapp), nascimento: dados.nascimento,
+    identidade: identidadeCliente(dados.nome, dados.nascimento, dados.whatsapp),
+    pagamento: dados.pagamento || '', pago: !!dados.pago, pagoEm: dados.pago ? new Date().toISOString() : '',
+    cancelado: false, validadeInicio: inicio, validadeFim: DATA_RE.test(String(dados.validadeFim || '')) && String(dados.validadeFim) > somarDias(inicio, (def.validadeDias || 40) - 1) ? String(dados.validadeFim) : somarDias(inicio, (def.validadeDias || 40) - 1),
+    validadeDias: def.validadeDias || 40, compraBookingId: dados.compraBookingId || '',
+    origem: dados.origem || 'site', criadoEm: new Date().toISOString(),
+  };
+  await savePackage(pacote);
+  return enriquecerPacote(pacote);
+}
+// Consome um crédito de forma atômica (INCR): duas reservas ao mesmo
+// tempo pelo último crédito — só uma passa, a outra devolve e recusa.
+async function consumirCreditoPacote(pacote, servicoId) {
+  const sessao = (pacote.sessoes || []).find((s) => s.servicoId === servicoId);
+  if (!sessao) return { ok: false, error: 'Este pacote não cobre esse procedimento.' };
+  const usos = Number(await kv.incr(chaveUsosPacote(pacote.id, servicoId))) || 0;
+  if (usos > sessao.quantidade) {
+    await kv.decr(chaveUsosPacote(pacote.id, servicoId));
+    return { ok: false, error: 'Os créditos deste pacote para esse procedimento acabaram.' };
+  }
+  return { ok: true, restantes: sessao.quantidade - usos };
+}
+// Cancelar/apagar a reserva devolve o crédito (sem devolver duas vezes).
+async function devolverCreditoPacote(booking) {
+  if (!booking || !booking.pacoteId || !booking.pacoteCreditoConsumido || booking.pacoteCreditoDevolvido) return;
+  booking.pacoteCreditoDevolvido = true;
+  // Visita mão+pé consumiu dois créditos: devolve os dois.
+  const ids = Array.isArray(booking.servicoIds) && booking.servicoIds.length ? booking.servicoIds : [booking.servicoId];
+  for (const servicoId of ids) {
+    const restantes = Number(await kv.decr(chaveUsosPacote(booking.pacoteId, servicoId)));
+    if (restantes < 0) await kv.incr(chaveUsosPacote(booking.pacoteId, servicoId));
+  }
+}
+// Pacote utilizável para este procedimento/dia/identidade, ou o motivo.
+// Identidade precisa bater inteira (nome + nascimento + WhatsApp):
+// pacote é pessoal e intransferível.
+function avaliarPacote(pacote, servicoId, data) {
+  if (!pacote || pacote.cancelado) return { ok: false, error: 'Pacote não encontrado ou cancelado.' };
+  if (!pacote.pago) return { ok: false, error: 'Este pacote ainda está aguardando a confirmação do pagamento.' };
+  if (data && pacote.validadeInicio && data < pacote.validadeInicio)
+    return { ok: false, error: 'Este pacote vale a partir de ' + fmtDataBRcupom(pacote.validadeInicio) + '.' };
+  if (data && pacote.validadeFim && data > pacote.validadeFim)
+    return { ok: false, error: 'Este pacote venceu em ' + fmtDataBRcupom(pacote.validadeFim) + ' e não vale para o dia escolhido.' };
+  const sessao = (pacote.sessoes || []).find((s) => s.servicoId === servicoId);
+  if (!sessao) return { ok: false, error: 'Este pacote não cobre esse procedimento.' };
+  if (!(sessao.restantes > 0)) return { ok: false, error: 'Os créditos deste pacote para esse procedimento acabaram.' };
+  return { ok: true, sessao };
+}
+async function procurarPacoteParaCredito(nome, nascimento, whatsapp, servicoId, data, pacoteId) {
+  const identidade = identidadeCliente(nome, nascimento, whatsapp);
+  if (pacoteId) {
+    const pacote = await getPackage(String(pacoteId));
+    if (!pacote || pacote.identidade !== identidade)
+      return { ok: false, error: 'Pacote não encontrado para esses dados. Confira nome completo, WhatsApp e data de nascimento — o pacote é pessoal.' };
+    const v = avaliarPacote(pacote, servicoId, data);
+    return v.ok ? { ok: true, pacote } : { ok: false, error: v.error, pacote };
+  }
+  const candidatos = (await listPackages())
+    .filter((p) => p.identidade === identidade)
+    .sort((a, b) => String(a.validadeFim).localeCompare(String(b.validadeFim)));
+  for (const pacote of candidatos) {
+    if (avaliarPacote(pacote, servicoId, data).ok) return { ok: true, pacote };
+  }
+  return { ok: false, error: 'Nenhum pacote ativo com crédito para esse procedimento foi encontrado para esses dados.' };
+}
+// Pagamento da compra confirmado (webhook, tela da cliente ou a Mirian
+// marcando pago): o pacote acompanha a reserva da primeira sessão.
+async function sincronizarPagamentoPacote(booking) {
+  if (!booking || !booking.pacoteId || booking.pacoteTipo !== 'compra') return;
+  const pacote = await getPackageBruto(booking.pacoteId);
+  if (!pacote || pacote.cancelado) return;
+  pacote.pago = !!booking.pago;
+  pacote.pagamento = booking.pagamento;
+  if (booking.pago && !pacote.pagoEm) pacote.pagoEm = new Date().toISOString();
+  if (!booking.pago) pacote.pagoEm = '';
+  await savePackage(pacote);
+  // Sessões de crédito já agendadas na compra acompanham o pagamento.
+  for (const outra of await listBookings()) {
+    if (outra.pacoteId === pacote.id && outra.pacoteTipo === 'credito' && !outra.cancelado && outra.pago !== !!booking.pago) {
+      outra.pago = !!booking.pago;
+      await saveBooking(outra);
+    }
+  }
+}
+
 // ---- Config / serviços (com seed na primeira chamada) ----
 async function getConfig() {
   const cfg = await kv.hgetall('config');
   if (!cfg || !Object.keys(cfg).length) {
     await kv.hset('config', DEFAULT_CONFIG);
-    return { ...DEFAULT_CONFIG, schedule: normalizarSchedule(DEFAULT_CONFIG.schedule), scheduleExceptions: {}, coupons: [] };
+    return { ...DEFAULT_CONFIG, schedule: normalizarSchedule(DEFAULT_CONFIG.schedule), scheduleExceptions: {}, coupons: [], packages: normalizarDefinicoesPacotes('[]') };
   }
   const merged = { ...DEFAULT_CONFIG, ...cfg };
   // Dias e horários: devolve sempre objetos válidos (config antiga sem
@@ -473,6 +750,7 @@ async function getConfig() {
   merged.schedule = normalizarSchedule(merged.schedule);
   merged.scheduleExceptions = normalizarExcecoes(merged.scheduleExceptions);
   merged.coupons = normalizarCupons(merged.coupons);
+  merged.packages = normalizarDefinicoesPacotes(merged.packages);
   // Migração única (2026-12-08): a data guardada ainda era o padrão antigo
   // 25/01/2027, que a Mirian nunca confirmou — ela já atende em dezembro.
   // Se a data guardada for exatamente essa, usa a nova data padrão.
@@ -483,6 +761,19 @@ async function setConfig(key, value) { await kv.hset('config', { [key]: value })
 async function listServices() {
   let list = await kv.get('services');
   if (!list) { await kv.set('services', SERVICES_SEED); return SERVICES_SEED; }
+  // Migração (2026-12-17): Esmaltação em Gel — Pé entra na lista já
+  // salva, pelo mesmo preço da esmaltação em gel da mão, sem mexer em
+  // nenhum preço/edição da Mirian. Se já existir um procedimento com
+  // esse nome (mesmo desativado), não duplica nem reativa.
+  const chaveNome = (nome) => normName(nome).replace(/[^a-z0-9]/g, '');
+  const jaTemPe = list.some((sv) => sv.id === 'esmalte-gel-pe' || chaveNome(sv.nome) === chaveNome('Esmaltação em Gel — Pé'));
+  if (!jaTemPe) {
+    const mao = list.find((sv) => sv.id === 'esmalte-gel');
+    const pe = { id: 'esmalte-gel-pe', nome: 'Esmaltação em Gel — Pé', preco: mao ? money(mao.preco) : 60, ehManutencao: false, ativo: true };
+    const i = list.findIndex((sv) => sv.id === 'esmalte-gel');
+    if (i >= 0) list.splice(i + 1, 0, pe); else list.push(pe);
+    await kv.set('services', list);
+  }
   return list;
 }
 async function getService(id) { return (await listServices()).find((s) => s.id === id) || null; }
@@ -572,22 +863,24 @@ async function createCalendarEvent(cfg, booking) {
   // para UTC e o evento saía 4h mais cedo (18:30 virava 14:30 em Cuiabá).
   // Montado só com texto/números, sem depender do fuso do servidor da Vercel.
   const sh = Number(p[0]), sm = Number(p[1] || 0);
-  const endTotal = sh * 60 + sm + SLOT_HOURS * 60; // minutos desde 00:00
+  const endTotal = sh * 60 + sm + (Number(booking.duracaoMin) > 0 ? Number(booking.duracaoMin) : SLOT_HOURS * 60); // minutos desde 00:00
   const endDayOffset = Math.floor(endTotal / 1440);
   const eh = Math.floor((endTotal % 1440) / 60), em = endTotal % 60;
   const endDate = parseDate(booking.data); endDate.setDate(endDate.getDate() + endDayOffset);
   const fmt = (d, h, m) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00`;
   const startStr = fmt(parseDate(booking.data), sh, sm);
   const endStr = fmt(endDate, eh, em);
-  const pag = booking.pagamento === 'pix_sinal' ? `Sinal 50% Pix (R$ ${booking.valorAgora.toFixed(2).replace('.', ',')} + R$ ${(booking.preco - booking.valorAgora).toFixed(2).replace('.', ',')} no dia)`
+  const pag = booking.pacoteTipo === 'credito' ? 'Pacote mensal (crédito já pago, nada a pagar)'
+    : booking.pagamento === 'pix_sinal' ? `Sinal 50% Pix (R$ ${booking.valorAgora.toFixed(2).replace('.', ',')} + R$ ${(booking.preco - booking.valorAgora).toFixed(2).replace('.', ',')} no dia)`
     : booking.pagamento === 'pix_integral' ? `Pix integral (R$ ${booking.valorAgora.toFixed(2).replace('.', ',')})`
     : booking.pagamento === 'cartao_integral' ? `Cartão de crédito (R$ ${booking.valorAgora.toFixed(2).replace('.', ',')})` : 'Pagar no dia';
+  const pacoteTxt = booking.pacoteNome ? `\nPacote mensal: ${booking.pacoteNome}${booking.pacoteTipo === 'compra' ? ' (compra do pacote, primeira sessão)' : ' (sessão de crédito)'}` : '';
   const cupomTxt = booking.cupomCodigo ? `\nCupom: ${booking.cupomCodigo} (-${booking.cupomPercentual}%, desconto de R$ ${Number(booking.descontoCupom || 0).toFixed(2).replace('.', ',')} sobre R$ ${Number(booking.valorOriginal || booking.preco).toFixed(2).replace('.', ',')})` : '';
   const ev = await cal.events.insert({
     calendarId: cfg.calendarId || process.env.CALENDAR_ID || 'primary',
     requestBody: {
       summary: `${booking.servico} — ${booking.nome}`,
-      description: `Cliente: ${booking.nome}\nWhatsApp: ${booking.whatsapp}\nProcedimento: ${booking.servico}\nValor: R$ ${booking.preco.toFixed(2).replace('.', ',')}${cupomTxt}\nPagamento: ${pag}\nReserva: ${booking.id}`,
+      description: `Cliente: ${booking.nome}\nWhatsApp: ${booking.whatsapp}\nProcedimento: ${booking.servico}\nValor: R$ ${booking.preco.toFixed(2).replace('.', ',')}${pacoteTxt}${cupomTxt}\nPagamento: ${pag}\nReserva: ${booking.id}`,
       location: cfg.address, start: { dateTime: startStr, timeZone: 'America/Cuiaba' }, end: { dateTime: endStr, timeZone: 'America/Cuiaba' },
     },
   });
@@ -633,12 +926,12 @@ async function sendPushToAll(payload) {
   }
   return { configured: true, sent, removed };
 }
-const PAGAMENTO_LABEL = { pix_sinal: 'Pix — sinal de 50%', pix_integral: 'Pix integral', cartao_integral: 'Cartão de crédito', pagar_no_dia: 'Pagar no dia' };
+const PAGAMENTO_LABEL = { pix_sinal: 'Pix — sinal de 50%', pix_integral: 'Pix integral', cartao_integral: 'Cartão de crédito', pagar_no_dia: 'Pagar no dia', pacote_credito: 'Pacote mensal (crédito)' };
 async function notifyBooking(booking) {
   const data = String(booking.data || '').split('-').reverse().join('/');
   return sendPushToAll({
     title: 'Novo agendamento — Mirian Ramos',
-    body: `${booking.nome} — ${booking.servico} — ${data} às ${booking.hora} — ${PAGAMENTO_LABEL[booking.pagamento] || 'Pagamento a combinar'}${booking.cupomCodigo ? ' — Cupom ' + booking.cupomCodigo + ' (-' + booking.cupomPercentual + '%)' : ''}`,
+    body: `${booking.nome} — ${booking.servico} — ${data} às ${booking.hora} — ${booking.pacoteTipo === 'compra' ? 'Compra de pacote mensal — ' : ''}${PAGAMENTO_LABEL[booking.pagamento] || 'Pagamento a combinar'}${booking.cupomCodigo ? ' — Cupom ' + booking.cupomCodigo + ' (-' + booking.cupomPercentual + '%)' : ''}`,
     data: { url: '/admin' },
   });
 }
@@ -655,9 +948,13 @@ async function notifyBooking(booking) {
 // O valor entra no dia/mês do ATENDIMENTO (b.data), igual à aba Finanças.
 function valorRecebido(b) {
   if (!b || b.cancelado || !b.pago) return 0;
+  // Sessão de crédito do pacote: já foi paga na compra, conta 0 aqui
+  // para a receita do pacote não entrar duas vezes.
+  if (b.pacoteTipo === 'credito') return 0;
   return money(b.pagamento === 'pagar_no_dia' ? b.preco : b.valorAgora);
 }
 function statusPagamento(b) {
+  if (b.pacoteTipo === 'credito') return 'Pacote mensal';
   if (b.pago) return b.pagamento === 'pix_sinal' ? 'Sinal pago' : 'Pago';
   return b.pagamento === 'pagar_no_dia' ? 'Pagar no dia' : 'Pendente';
 }
@@ -666,6 +963,7 @@ async function dashboardData(agora) {
   const mesAtual = monthKey(hoje);
   const bookings = (await listBookings()).filter((b) => !b.cancelado);
   const clientes = new Set(bookings.map((b) => normName(b.nome) + '|' + b.nascimento + '|' + normPhone(b.whatsapp)));
+  for (const pacote of await listPackages()) if (!pacote.cancelado) clientes.add(pacote.identidade);
   const doDia = bookings.filter((b) => b.data === hoje).sort((a, b) => a.hora.localeCompare(b.hora));
   // Últimos 6 meses (incluindo o atual), do mais antigo para o mais novo.
   const meses = [];
@@ -694,7 +992,7 @@ async function dashboardData(agora) {
     faturamentoHoje: money(faturamentoHoje),
     faturamentoMes: money(faturamentoMes),
     ultimos6Meses: meses,
-    agendaHoje: doDia.map((b) => ({ id: b.id, hora: b.hora, nome: b.nome, servico: b.servico, pagamento: b.pagamento, statusPagamento: statusPagamento(b), pago: !!b.pago, cupomCodigo: b.cupomCodigo || '', cupomPercentual: b.cupomPercentual || 0 })),
+    agendaHoje: doDia.map((b) => ({ id: b.id, hora: b.hora, nome: b.nome, servico: b.servico, pagamento: b.pagamento, statusPagamento: statusPagamento(b), pago: !!b.pago, cupomCodigo: b.cupomCodigo || '', cupomPercentual: b.cupomPercentual || 0, pacoteNome: b.pacoteNome || '', pacoteTipo: b.pacoteTipo || '' })),
   };
 }
 
@@ -835,7 +1133,7 @@ async function criarLinkInfinitePayGenerico(cfg, { descricao, valorCentavos, ord
 // aplicado na InfinitePay. Devolve a URL, ou '' se algo falhar (aí o
 // fluxo volta para a chave Pix + comprovante no WhatsApp, como antes).
 async function criarLinkInfinitePay(cfg, booking, origin) {
-  const descricao = booking.servico + (booking.pagamento === 'pix_sinal' ? ' — sinal de 50%' : booking.pagamento === 'cartao_integral' ? ' — cartão de crédito' : ' — pagamento integral');
+  const descricao = (booking.pacoteTipo === 'compra' ? booking.pacoteNome : booking.servico) + (booking.pagamento === 'pix_sinal' ? ' — sinal de 50%' : booking.pagamento === 'cartao_integral' ? ' — cartão de crédito' : ' — pagamento integral');
   const { url } = await criarLinkInfinitePayGenerico(cfg, {
     descricao,
     valorCentavos: Math.round(money(booking.valorAgora) * 100),
@@ -887,6 +1185,7 @@ async function marcarPagoGenerico(booking, via, info) {
     if (info.mpPaymentId) booking.mpPaymentId = String(info.mpPaymentId);
   }
   await saveBooking(booking);
+  try { await sincronizarPagamentoPacote(booking); } catch (e) {}
   try {
     const data = String(booking.data || '').split('-').reverse().join('/');
     await Promise.race([sendPushToAll({
@@ -975,7 +1274,7 @@ async function criarPixMercadoPago(cfg, booking, origin) {
   const expiraEm = new Date(Date.now() + MP_EXPIRACAO_MIN * 60 * 1000);
   const payload = {
     transaction_amount: money(booking.valorAgora),
-    description: booking.servico + (booking.pagamento === 'pix_sinal' ? ' — sinal de 50%' : ' — pagamento integral') + ' — Mirian Ramos Nail Design',
+    description: (booking.pacoteTipo === 'compra' ? booking.pacoteNome : booking.servico) + (booking.pagamento === 'pix_sinal' ? ' — sinal de 50%' : ' — pagamento integral') + ' — Mirian Ramos Nail Design',
     payment_method_id: 'pix',
     external_reference: booking.id,
     notification_url: origin + '/api/mercadopago-webhook',
@@ -1066,4 +1365,4 @@ function originFromReq(req) {
   return host ? proto + '://' + host : 'https://agendamento-mirian-ramos.vercel.app';
 }
 
-module.exports = { kv, DEFAULT_CONFIG, DEFAULT_SCHEDULE, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, cuiabaTodayStr, cuiabaNowStr, normalizarHorarios, normalizarSchedule, normalizarExcecoes, validarSchedule, validarExcecao, horariosDoDia, textoHorarios, textoDiasFechados, normalizarCodigoCupom, normalizarCupons, validarCupomInput, percentualCupomPara, usosDoCupom, cuponsComUsos, salvarCupons, avaliarCupom, validarCupomParaReserva, consumirUsoCupom, devolverUsoCupom, calcularValores, cuiabaDataExtenso, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking, PAGAMENTO_LABEL, valorRecebido, statusPagamento, dashboardData, infiniteTagLimpa, infiniteConfigurado, criarLinkInfinitePay, testarConexaoInfinitePay, verificarPagamentoInfinitePay, marcarPagoInfinitePay, mpConfigurado, criarPixMercadoPago, buscarPagamentoMP, pagamentoMPConfirma, verificarPagamentoMercadoPago, marcarPagoMercadoPago, testarConexaoMercadoPago, originFromReq };
+module.exports = { kv, DEFAULT_CONFIG, DEFAULT_SCHEDULE, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, cuiabaTodayStr, cuiabaNowStr, normalizarHorarios, normalizarSchedule, normalizarExcecoes, validarSchedule, validarExcecao, horariosDoDia, textoHorarios, textoDiasFechados, normalizarCodigoCupom, normalizarCupons, validarCupomInput, percentualCupomPara, usosDoCupom, cuponsComUsos, salvarCupons, avaliarCupom, validarCupomParaReserva, consumirUsoCupom, devolverUsoCupom, calcularValores, PACOTES_PADRAO, REGRAS_PACOTE, normalizarDefinicoesPacotes, salvarDefinicoesPacotes, identidadeCliente, somarDias, getPackage, getPackageBruto, savePackage, listPackages, criarPacoteVendido, consumirCreditoPacote, devolverCreditoPacote, avaliarPacote, procurarPacoteParaCredito, rotulosSessoesPacote, sessoesEsperadasPacote, validarSessoesPacote, duracaoVisita, slotsOcupadosVisita, liberarSlotsReserva, minutosDoHorario, horarioDeMinutos, DURACAO_VISITA_SIMPLES, DURACAO_VISITA_MAO_PE, sincronizarPagamentoPacote, cuiabaDataExtenso, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking, PAGAMENTO_LABEL, valorRecebido, statusPagamento, dashboardData, infiniteTagLimpa, infiniteConfigurado, criarLinkInfinitePay, testarConexaoInfinitePay, verificarPagamentoInfinitePay, marcarPagoInfinitePay, mpConfigurado, criarPixMercadoPago, buscarPagamentoMP, pagamentoMPConfirma, verificarPagamentoMercadoPago, marcarPagoMercadoPago, testarConexaoMercadoPago, originFromReq };
