@@ -32,7 +32,7 @@
 
   <div id="app" class="hidden">
     <div class="tabs">
-      <button data-tab="dashboard" class="active">Dashboard</button><button data-tab="agenda">Agenda</button><button data-tab="agendamentos">Agendamentos</button><button data-tab="bloqueados">Dias bloqueados</button><button data-tab="clientes">Clientes</button>
+      <button data-tab="dashboard" class="active">Dashboard</button><button data-tab="agenda">Agenda</button><button data-tab="agendamentos">Agendamentos</button><button data-tab="horarios">Dias e horários</button><button data-tab="bloqueados">Dias bloqueados</button><button data-tab="clientes">Clientes</button>
       <button data-tab="relatorio">Relatório</button><button data-tab="financas">Finanças</button>
       <button data-tab="estoque">Estoque</button><button data-tab="procedimentos">Procedimentos</button>
       <button data-tab="config">Configurações</button>
@@ -90,6 +90,30 @@
       <div id="lista-agenda"></div>
     </section>
 
+    <section class="step hidden" id="tab-horarios">
+      <div class="step-head"><span class="step-num" aria-hidden="true">✦</span><h2>Dias e horários</h2></div>
+      <p class="step-sub">Aqui você manda nos seus dias e horários de atendimento. O que você salvar aqui aparece na hora no site das clientes: no topo, embaixo da sua logomarca, e no calendário de agendamento.</p>
+      <h3>Sua semana normal</h3>
+      <p class="step-sub">Para cada dia da semana, escolha <b>Atende</b> ou <b>Não atende</b> e os horários em que as clientes podem agendar. Para tirar um horário, toque no <b>✕</b> dele. Para colocar um horário novo, escolha a hora e toque em <b>Adicionar</b>. No fim, toque em <b>Salvar dias e horários</b>.</p>
+      <div id="horarios-semana"><p class="step-sub">Carregando seus horários…</p></div>
+      <p class="step-sub" id="horarios-resumo"></p>
+      <button id="salvar-horarios">Salvar dias e horários</button><span id="horarios-msg"></span>
+      <h3>Horário especial em um dia específico</h3>
+      <p class="step-sub">Use aqui no seu <b>dia de folga da semana</b> — aquele que muda toda semana: escolha a data, coloque todos os horários que você quiser atender naquele dia e salve. Vale <b>só para aquele dia</b>; a semana normal continua igual. Também dá para <b>fechar um dia específico</b> aqui.</p>
+      <label for="exc-data">Dia</label><input id="exc-data" type="date">
+      <label for="exc-tipo">Nesse dia, você vai…</label>
+      <select id="exc-tipo"><option value="abrir">Atender com horários especiais</option><option value="fechar">Fechar (não atender nesse dia)</option></select>
+      <div id="exc-horarios-box">
+        <p class="step-sub">Horários desse dia:</p>
+        <div class="hora-chips" id="exc-chips"></div>
+        <div class="hora-add"><input id="exc-nova-hora" type="time" aria-label="Novo horário do dia especial"><button type="button" class="sec" id="exc-add-hora">Adicionar horário</button></div>
+      </div>
+      <button id="salvar-excecao">Salvar dia especial</button><span id="exc-msg"></span>
+      <h3>Dias especiais salvos</h3>
+      <div id="lista-excecoes"><p class="step-sub">Carregando…</p></div>
+      <p class="step-sub">Se um dia especial também estiver bloqueado na aba <b>Dias bloqueados</b>, o bloqueio ganha: nenhuma cliente consegue agendar nele. Para os horários especiais valerem, desbloqueie o dia lá também.</p>
+    </section>
+
     <section class="step hidden" id="tab-bloqueados">
       <div class="step-head"><span class="step-num" aria-hidden="true">✦</span><h2>Dias bloqueados</h2></div>
       <p class="step-sub">Quando você não quiser atender num dia específico, bloqueie o dia aqui: nenhuma cliente consegue agendar nesse dia, e ele aparece como indisponível no calendário dela.</p>
@@ -102,7 +126,7 @@
       <button id="desbloquear-dia" class="btn-verde hidden">Desbloquear os dias selecionados</button>
       <span id="bloq-msg"></span>
       <h3>Bloquear um período</h3>
-      <p class="step-sub">Para bloquear uma semana inteira ou vários dias de uma vez, sem tocar um por um: escolha o primeiro e o último dia do período. Os domingos não entram, porque o studio já é fechado no domingo.</p>
+      <p class="step-sub">Para bloquear uma semana inteira ou vários dias de uma vez, sem tocar um por um: escolha o primeiro e o último dia do período. Os dias em que você não atende (na aba Dias e horários) não entram, porque já estão fechados.</p>
       <label for="bloq-de">De</label><input id="bloq-de" type="date">
       <label for="bloq-ate">Até</label><input id="bloq-ate" type="date">
       <button id="bloquear-periodo" class="btn-verm">Bloquear este período</button>

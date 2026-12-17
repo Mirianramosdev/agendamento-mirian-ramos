@@ -21,6 +21,43 @@ const pagTexto = (pagamento, valorAgora, preco) => {
   if (pagamento === 'pagar_no_dia') return 'Pagar no dia — ' + BRL(preco);
   return 'Pagamento a combinar';
 };
+// Texto dos dias e horários de atendimento, gerado da semana que a
+// Mirian configurou na área dela (aba "Dias e horários"): dias seguidos
+// com os mesmos horários viram um grupo só, ex.:
+// "Seg a sex, 18h30 e 20h · Sábado, 14h, 16h, 18h e 20h".
+// Mesmo texto que o servidor gera (textoHorarios em api/_lib.js).
+const fmtHoraTexto = (h) => { const [hh, mm] = String(h).split(':'); return Number(hh) + 'h' + (mm === '00' ? '' : mm); };
+const juntarLista = (itens) => itens.length <= 1 ? (itens[0] || '') : itens.slice(0, -1).join(', ') + ' e ' + itens[itens.length - 1];
+function textoHorarios(schedule) {
+  if (!schedule) return '';
+  const ordem = [1, 2, 3, 4, 5, 6, 0]; // segunda ... domingo
+  const curto = { 0: 'Dom', 1: 'Seg', 2: 'Ter', 3: 'Qua', 4: 'Qui', 5: 'Sex', 6: 'Sáb' };
+  const longo = { 0: 'Domingo', 1: 'Segunda', 2: 'Terça', 3: 'Quarta', 4: 'Quinta', 5: 'Sexta', 6: 'Sábado' };
+  const grupos = [];
+  for (const d of ordem) {
+    const dia = schedule[d];
+    if (!dia || !dia.aberto || !dia.horarios || !dia.horarios.length) continue;
+    const chave = dia.horarios.join(',');
+    const ultimo = grupos[grupos.length - 1];
+    if (ultimo && ultimo.chave === chave && ordem.indexOf(d) === ordem.indexOf(ultimo.dias[ultimo.dias.length - 1]) + 1) ultimo.dias.push(d);
+    else grupos.push({ chave, dias: [d], horarios: dia.horarios });
+  }
+  if (!grupos.length) return 'Atendimento com horário a combinar';
+  return grupos.map((g) => {
+    const rotulo = g.dias.length === 1 ? longo[g.dias[0]]
+      : g.dias.length === 2 ? curto[g.dias[0]] + ' e ' + curto[g.dias[1]].toLowerCase()
+      : curto[g.dias[0]] + ' a ' + curto[g.dias[g.dias.length - 1]].toLowerCase();
+    return rotulo + ', ' + juntarLista(g.horarios.map(fmtHoraTexto));
+  }).join(' · ');
+}
+function textoDiasFechados(schedule) {
+  if (!schedule) return '';
+  const ordem = [1, 2, 3, 4, 5, 6, 0];
+  const longo = { 0: 'Domingo', 1: 'Segunda', 2: 'Terça', 3: 'Quarta', 4: 'Quinta', 5: 'Sexta', 6: 'Sábado' };
+  const fechados = ordem.filter((d) => { const dia = schedule[d]; return !dia || !dia.aberto || !dia.horarios || !dia.horarios.length; });
+  if (!fechados.length) return '';
+  return juntarLista(fechados.map((d) => longo[d])) + (fechados.length === 1 ? ' fechado' : ' fechados');
+}
 // Mensagem de confirmação organizada, um item por linha — é o que a
 // Mirian recebe no WhatsApp quando uma cliente agenda. As quebras de
 // linha (\n) são preservadas pelo WhatsApp.
@@ -74,6 +111,15 @@ function hideError() { $('erro').classList.add('hidden'); }
 async function init() {
   CFG = await api('config');
   if (!CFG.ok) return showError('Não foi possível carregar os serviços. Recarregue a página.');
+  // Topo, passo 2 e rodapé mostram os dias e horários que a Mirian
+  // configurou — se ela mudar na área dela, o texto muda sozinho aqui.
+  const horariosTxt = textoHorarios(CFG.schedule) || CFG.horariosTexto || '';
+  const fechadosTxt = textoDiasFechados(CFG.schedule);
+  if (horariosTxt) {
+    $('horarios-topo').textContent = horariosTxt;
+    $('horarios-passo').textContent = horariosTxt + (fechadosTxt ? ' · ' + fechadosTxt + '.' : '.');
+    $('horarios-rodape').textContent = horariosTxt + (fechadosTxt ? ' · ' + fechadosTxt : '');
+  }
   $('endereco').textContent = CFG.address;
   $('rodape-end').textContent = CFG.address;
   if ($('rodape-whats')) $('rodape-whats').textContent = CFG.whatsappDisplay || '';
@@ -346,11 +392,15 @@ async function renderCalendar() {
     const iso = month + '-' + String(d).padStart(2, '0');
     const livres = (av.days && av.days[iso]) || [];
     const bloqueado = (av.blocked || []).includes(iso);
+    // Fechado = sem atendimento naquele dia (semana padrão ou dia
+    // especial fechado). Dia especial aberto (ex.: folga dela com o
+    // dia inteiro) vem com horários livres e fica clicável normalmente.
+    const fechado = (av.fechados || []).includes(iso);
     const btn = document.createElement('button');
     btn.className = 'dia' + (state.data === iso ? ' sel' : '') + (bloqueado ? ' bloqueado' : '') + (livres.length === 0 ? ' esgotado' : '');
     btn.textContent = d;
     btn.disabled = livres.length === 0;
-    btn.title = bloqueado ? 'Indisponível — a Mirian não atende neste dia' : livres.length === 0 ? 'Esgotado' : livres.length + ' horário(s) livre(s)';
+    btn.title = bloqueado ? 'Indisponível — a Mirian não atende neste dia' : fechado ? 'Fechado — a Mirian não atende neste dia' : livres.length === 0 ? 'Esgotado' : livres.length + ' horário(s) livre(s)';
     btn.onclick = () => { state.data = iso; state.hora = ''; saveProgress(); renderCalendar(); renderHoras(livres); renderPayment(); renderResumo(); };
     cal.appendChild(btn);
   }
@@ -361,7 +411,11 @@ function renderHoras(livres) {
   const box = $('horas'); box.innerHTML = '';
   if (!state.data) return;
   const bloqueado = AV && (AV.blocked || []).includes(state.data);
-  $('dia-info').textContent = bloqueado ? 'Dia indisponível — a Mirian não atende neste dia.' : livres.length ? 'Horários livres em ' + state.data.split('-').reverse().join('/') + ':' : 'Dia esgotado — todos os horários já foram reservados.';
+  const fechado = AV && (AV.fechados || []).includes(state.data);
+  // Se o horário escolhido não existe mais (a Mirian mudou os horários
+  // ou outra cliente reservou), limpa a escolha em vez de confirmar errado.
+  if (state.hora && !livres.includes(state.hora)) state.hora = '';
+  $('dia-info').textContent = bloqueado ? 'Dia indisponível — a Mirian não atende neste dia.' : fechado ? 'Dia fechado — a Mirian não atende neste dia. Escolha outro dia.' : livres.length ? 'Horários livres em ' + state.data.split('-').reverse().join('/') + ':' : 'Dia esgotado — todos os horários já foram reservados.';
   livres.forEach((h) => {
     const b = document.createElement('button');
     b.className = 'hora' + (state.hora === h ? ' sel' : ''); b.textContent = h;

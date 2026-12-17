@@ -4,9 +4,30 @@
 const $ = (id) => document.getElementById(id);
 const BRL = (n) => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
 const TOKEN_KEY = 'mirian-admin-token';
-// Horários por dia da semana (0=dom ... 6=sáb), iguais aos do servidor:
-// seg a sex 18:30 e 20:00, sábado 14:00, 16:00, 18:00 e 20:00, domingo fechado.
-const SLOTS_ADMIN = { 1: ['18:30', '20:00'], 2: ['18:30', '20:00'], 3: ['18:30', '20:00'], 4: ['18:30', '20:00'], 5: ['18:30', '20:00'], 6: ['14:00', '16:00', '18:00', '20:00'] };
+// Dias e horários de atendimento editáveis pela Mirian (aba "Dias e
+// horários"): a semana padrão + dias especiais vêm do servidor
+// (get-schedule). Até carregar, vale o padrão de sempre: seg a sex
+// 18:30 e 20:00, sábado 14:00, 16:00, 18:00 e 20:00, domingo fechado.
+const AGENDA_PADRAO = {
+  0: { aberto: false, horarios: [] },
+  1: { aberto: true, horarios: ['18:30', '20:00'] }, 2: { aberto: true, horarios: ['18:30', '20:00'] },
+  3: { aberto: true, horarios: ['18:30', '20:00'] }, 4: { aberto: true, horarios: ['18:30', '20:00'] },
+  5: { aberto: true, horarios: ['18:30', '20:00'] }, 6: { aberto: true, horarios: ['14:00', '16:00', '18:00', '20:00'] },
+};
+let AGENDA_SEMANA = JSON.parse(JSON.stringify(AGENDA_PADRAO));
+let AGENDA_EXCECOES = {};
+let AGENDA_CARREGADA = false;
+let EXC_HORARIOS = []; // horários do dia especial sendo montado na tela
+const DIAS_SEMANA = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
+const ORDEM_SEMANA = [1, 2, 3, 4, 5, 6, 0]; // segunda ... domingo
+// Horários de atendimento de uma data (semana padrão ou dia especial).
+function horariosAdmin(iso) {
+  const exc = AGENDA_EXCECOES[iso];
+  if (exc) return exc.fechado ? [] : [...exc.horarios];
+  const [y, m, d] = iso.split('-').map(Number);
+  const dia = AGENDA_SEMANA[new Date(y, m - 1, d).getDay()];
+  return dia && dia.aberto ? [...dia.horarios] : [];
+}
 let TOKEN = sessionStorage.getItem(TOKEN_KEY) || '';
 // Edição de procedimento: quando a Mirian toca em "Editar", guarda aqui o
 // serviço inteiro; null = o formulário está criando um procedimento novo.
@@ -81,6 +102,198 @@ function atualizarBloqBotoes() {
   desb.classList.toggle('hidden', nBloq === 0);
 }
 
+// ---------- Aba "Dias e horários" ----------
+// A Mirian edita a semana normal (Atende/Não atende + horários de cada
+// dia) e os dias especiais (ex.: a folga da semana, que muda toda
+// semana, com o dia inteiro aberto só naquela data). Quem valida de
+// verdade é o servidor; aqui é só a tela, simples e nas cores dela.
+async function loadHorarios() {
+  const r = await admin('get-schedule', {});
+  if (!r.ok) return;
+  AGENDA_SEMANA = r.schedule;
+  AGENDA_EXCECOES = r.scheduleExceptions || {};
+  if (Array.isArray(r.blocked)) bloqLista = r.blocked;
+  AGENDA_CARREGADA = true;
+  renderHorariosSemana();
+  renderExcecoes();
+  renderExcChips();
+  if ($('ag-cal')) renderAgendaCal();
+}
+function chipsHorarios(horarios, aoRemover) {
+  const box = document.createElement('div');
+  box.className = 'hora-chips';
+  if (!horarios.length) {
+    const vazio = document.createElement('span');
+    vazio.className = 'hora-vazio';
+    vazio.textContent = 'Nenhum horário ainda.';
+    box.appendChild(vazio);
+    return box;
+  }
+  horarios.forEach((h) => {
+    const chip = document.createElement('span');
+    chip.className = 'hora-chip';
+    chip.appendChild(document.createTextNode(h));
+    const x = document.createElement('button');
+    x.type = 'button'; x.textContent = '✕'; x.title = 'Tirar o horário ' + h;
+    x.setAttribute('aria-label', 'Tirar o horário ' + h);
+    x.onclick = () => aoRemover(h);
+    chip.appendChild(x);
+    box.appendChild(chip);
+  });
+  return box;
+}
+function renderHorariosSemana() {
+  const box = $('horarios-semana');
+  if (!box) return;
+  box.innerHTML = '';
+  ORDEM_SEMANA.forEach((d) => {
+    const dia = AGENDA_SEMANA[d];
+    const card = document.createElement('div');
+    card.className = 'dia-semana-card' + (dia.aberto ? '' : ' fechado');
+    const head = document.createElement('div');
+    head.className = 'dia-semana-head';
+    const nome = document.createElement('span');
+    nome.className = 'dia-semana-nome';
+    nome.textContent = DIAS_SEMANA[d];
+    const sel = document.createElement('select');
+    sel.setAttribute('aria-label', 'Atende ' + DIAS_SEMANA[d] + '?');
+    const opSim = document.createElement('option'); opSim.value = 'sim'; opSim.textContent = 'Atende';
+    const opNao = document.createElement('option'); opNao.value = 'nao'; opNao.textContent = 'Não atende';
+    sel.append(opSim, opNao);
+    sel.value = dia.aberto ? 'sim' : 'nao';
+    sel.onchange = () => { dia.aberto = sel.value === 'sim'; $('horarios-msg').textContent = ''; renderHorariosSemana(); };
+    head.append(nome, sel);
+    card.appendChild(head);
+    card.appendChild(chipsHorarios(dia.horarios, (h) => {
+      dia.horarios = dia.horarios.filter((x) => x !== h);
+      $('horarios-msg').textContent = '';
+      renderHorariosSemana();
+    }));
+    const add = document.createElement('div');
+    add.className = 'hora-add';
+    const input = document.createElement('input');
+    input.type = 'time';
+    input.setAttribute('aria-label', 'Novo horário de ' + DIAS_SEMANA[d]);
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'sec'; btn.textContent = 'Adicionar';
+    btn.onclick = () => {
+      const h = input.value;
+      if (!h) return ($('horarios-msg').textContent = 'Escolha a hora primeiro, depois toque em Adicionar.');
+      if (dia.horarios.includes(h)) return ($('horarios-msg').textContent = 'Esse horário já está em ' + DIAS_SEMANA[d] + '.');
+      dia.horarios = [...dia.horarios, h].sort();
+      dia.aberto = true; // adicionou horário = atende nesse dia
+      $('horarios-msg').textContent = '';
+      renderHorariosSemana();
+    };
+    add.append(input, btn);
+    card.appendChild(add);
+    box.appendChild(card);
+  });
+  atualizarResumoHorarios();
+}
+const fmtHoraTextoAdmin = (h) => { const [hh, mm] = String(h).split(':'); return Number(hh) + 'h' + (mm === '00' ? '' : mm); };
+function atualizarResumoHorarios() {
+  const el = $('horarios-resumo');
+  if (!el) return;
+  const partes = ORDEM_SEMANA.filter((d) => AGENDA_SEMANA[d].aberto && AGENDA_SEMANA[d].horarios.length)
+    .map((d) => DIAS_SEMANA[d].replace('-feira', '') + ': ' + AGENDA_SEMANA[d].horarios.map(fmtHoraTextoAdmin).join(', '));
+  el.textContent = partes.length ? 'Como está agora: ' + partes.join(' · ') + '.' : 'Como está agora: nenhum dia aberto.';
+}
+function renderExcChips() {
+  const box = $('exc-chips');
+  if (!box) return;
+  box.innerHTML = '';
+  box.appendChild(chipsHorarios(EXC_HORARIOS, (h) => {
+    EXC_HORARIOS = EXC_HORARIOS.filter((x) => x !== h);
+    renderExcChips();
+  }));
+  // O editor de horários some quando ela escolhe fechar o dia.
+  const fechar = $('exc-tipo') && $('exc-tipo').value === 'fechar';
+  $('exc-horarios-box').classList.toggle('hidden', !!fechar);
+}
+function renderExcecoes() {
+  const box = $('lista-excecoes');
+  if (!box) return;
+  box.innerHTML = '';
+  const datas = Object.keys(AGENDA_EXCECOES).sort();
+  if (!datas.length) { box.innerHTML = '<p class="step-sub">Nenhum dia especial salvo ainda.</p>'; return; }
+  datas.forEach((iso) => {
+    const exc = AGENDA_EXCECOES[iso];
+    const [y, m, d] = iso.split('-').map(Number);
+    const card = document.createElement('div');
+    card.className = 'excecao-card';
+    const info = document.createElement('span');
+    info.className = 'exc-info';
+    info.textContent = fmtDataBR(iso) + ' (' + DIAS_SEMANA[new Date(y, m - 1, d).getDay()] + ') ';
+    const horas = document.createElement('span');
+    horas.className = 'exc-horas';
+    horas.textContent = exc.fechado ? '— fechado neste dia' : '— ' + exc.horarios.join(', ');
+    info.appendChild(horas);
+    if (bloqLista.includes(iso) && !exc.fechado) {
+      const aviso = document.createElement('span');
+      aviso.className = 'badge verm';
+      aviso.textContent = 'Também bloqueado — o bloqueio ganha';
+      info.appendChild(document.createTextNode(' '));
+      info.appendChild(aviso);
+    }
+    const apagar = document.createElement('button');
+    apagar.type = 'button'; apagar.className = 'sec'; apagar.textContent = 'Apagar';
+    apagar.onclick = async () => {
+      if (!confirm('Apagar o dia especial de ' + fmtDataBR(iso) + '? Esse dia volta para a semana normal.')) return;
+      const r = await admin('delete-schedule-exception', { data: iso });
+      if (!r.ok) return ($('exc-msg').textContent = r.error || 'Não foi possível apagar.');
+      AGENDA_EXCECOES = r.scheduleExceptions || {};
+      $('exc-msg').textContent = 'Dia especial de ' + fmtDataBR(iso) + ' apagado. Esse dia voltou para a semana normal.';
+      renderExcecoes();
+    };
+    card.append(info, apagar);
+    box.appendChild(card);
+  });
+}
+function wireHorarios() {
+  $('salvar-horarios').onclick = async () => {
+    const btn = $('salvar-horarios');
+    btn.disabled = true;
+    try {
+      const r = await admin('set-schedule', { schedule: AGENDA_SEMANA });
+      if (!r.ok) return ($('horarios-msg').textContent = r.error || 'Não foi possível salvar.');
+      AGENDA_SEMANA = r.schedule;
+      renderHorariosSemana();
+      $('horarios-msg').textContent = 'Pronto! Dias e horários salvos. O site das clientes já mostra: ' + r.horariosTexto + '.';
+    } finally { btn.disabled = false; }
+  };
+  $('exc-tipo').onchange = renderExcChips;
+  $('exc-add-hora').onclick = () => {
+    const h = $('exc-nova-hora').value;
+    if (!h) return ($('exc-msg').textContent = 'Escolha a hora primeiro, depois toque em Adicionar horário.');
+    if (EXC_HORARIOS.includes(h)) return ($('exc-msg').textContent = 'Esse horário já está na lista desse dia.');
+    EXC_HORARIOS = [...EXC_HORARIOS, h].sort();
+    $('exc-msg').textContent = '';
+    renderExcChips();
+  };
+  $('salvar-excecao').onclick = async () => {
+    const data = $('exc-data').value;
+    const fechar = $('exc-tipo').value === 'fechar';
+    if (!data) return ($('exc-msg').textContent = 'Escolha o dia do horário especial.');
+    if (!fechar && !EXC_HORARIOS.length) return ($('exc-msg').textContent = 'Adicione pelo menos um horário para esse dia, ou escolha "Fechar (não atender nesse dia)".');
+    const btn = $('salvar-excecao');
+    btn.disabled = true;
+    try {
+      const r = await admin('set-schedule-exception', { data, fechado: fechar, horarios: EXC_HORARIOS });
+      if (!r.ok) return ($('exc-msg').textContent = r.error || 'Não foi possível salvar.');
+      AGENDA_EXCECOES = r.scheduleExceptions || {};
+      renderExcecoes();
+      $('exc-msg').textContent = (fechar
+        ? 'Pronto! Dia ' + fmtDataBR(data) + ' fechado: nenhuma cliente consegue agendar nele.'
+        : 'Pronto! Dia ' + fmtDataBR(data) + ' aberto com os horários ' + EXC_HORARIOS.join(', ') + '. As clientes já podem agendar nesse dia.')
+        + (r.aviso ? ' ' + r.aviso : '');
+      EXC_HORARIOS = [];
+      $('exc-nova-hora').value = '';
+      renderExcChips();
+    } finally { btn.disabled = false; }
+  };
+}
+
 async function admin(action, body) {
   const r = await fetch('/api/admin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, token: TOKEN, ...(body || {}) }) });
   return r.json();
@@ -98,7 +311,7 @@ async function init() {
     TOKEN = r.token; sessionStorage.setItem(TOKEN_KEY, TOKEN); enterApp();
   };
 }
-function enterApp() { $('login-card').classList.add('hidden'); $('app').classList.remove('hidden'); loadDashboard(); loadAgenda(); loadAgendaCal(); loadBloqueados(); loadClientes(); loadRelatorio('mes'); loadFinancas(); loadEstoque(); loadServicos(); loadConfig(); setupNovoAgendamento(); setupNotificacoes(); wire(); iniciarAtualizacaoAutomatica(); }
+function enterApp() { $('login-card').classList.add('hidden'); $('app').classList.remove('hidden'); loadDashboard(); loadAgenda(); loadAgendaCal(); loadBloqueados(); loadClientes(); loadRelatorio('mes'); loadFinancas(); loadEstoque(); loadServicos(); loadConfig(); loadHorarios(); setupNovoAgendamento(); setupNotificacoes(); wire(); wireHorarios(); iniciarAtualizacaoAutomatica(); }
 // O status "Pago" de quem pagou pelo checkout chega sozinho: o servidor
 // marca a reserva como paga quando a InfinitePay confirma (webhook), e
 // aqui a tela só busca os dados novos de tempos em tempos — a Mirian
@@ -223,9 +436,8 @@ async function setupNovoAgendamento() {
     const sel = $('novo-hora');
     sel.innerHTML = '';
     if (!v) { const o = document.createElement('option'); o.value = ''; o.textContent = 'Escolha a data primeiro'; sel.appendChild(o); return; }
-    const [y, m, d] = v.split('-').map(Number);
-    const slots = SLOTS_ADMIN[new Date(y, m - 1, d).getDay()] || [];
-    if (!slots.length) { const o = document.createElement('option'); o.value = ''; o.textContent = 'Fechado neste dia (domingo)'; sel.appendChild(o); return; }
+    const slots = horariosAdmin(v);
+    if (!slots.length) { const o = document.createElement('option'); o.value = ''; o.textContent = 'Fechado neste dia — sem atendimento'; sel.appendChild(o); return; }
     const ph = document.createElement('option'); ph.value = ''; ph.textContent = 'Escolha o horário'; sel.appendChild(ph);
     slots.forEach((h) => { const o = document.createElement('option'); o.value = h; o.textContent = h; sel.appendChild(o); });
   };
@@ -280,6 +492,7 @@ function wire() {
     if (b.dataset.tab === 'agendamentos') loadAgenda();
     if (b.dataset.tab === 'clientes') loadClientes();
     if (b.dataset.tab === 'bloqueados') loadBloqueados();
+    if (b.dataset.tab === 'horarios' && !AGENDA_CARREGADA) loadHorarios();
   });
   document.querySelectorAll('[data-per]').forEach((b) => b.onclick = () => {
     document.querySelectorAll('[data-per]').forEach((x) => x.classList.remove('active'));
@@ -319,7 +532,8 @@ function wire() {
   };
   // Bloquear / desbloquear um período inteiro de uma vez (ex.: do dia 1
   // ao dia 14): uma chamada à API por dia, em sequência, pulando os
-  // domingos — o studio já é fechado no domingo. Período máximo de 31 dias.
+  // dias sem atendimento (semana padrão ou dia especial fechado) —
+  // eles já estão fechados. Período máximo de 31 dias.
   const diasDoPeriodo = () => {
     const msg = $('bloq-periodo-msg');
     const de = $('bloq-de').value, ate = $('bloq-ate').value;
@@ -334,8 +548,9 @@ function wire() {
     if (totalDias > 31) { msg.textContent = 'Escolha um período de até 31 dias.'; return null; }
     const dias = [];
     for (let d = new Date(inicio); d <= fim; d.setDate(d.getDate() + 1)) {
-      if (d.getDay() === 0) continue; // domingo: studio fechado, não precisa bloquear
-      dias.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'));
+      const isoDia = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      if (!horariosAdmin(isoDia).length) continue; // sem atendimento: já está fechado
+      dias.push(isoDia);
     }
     return { dias, de, ate };
   };
@@ -347,7 +562,7 @@ function wire() {
     if (!dias.length) { msg.textContent = 'Todos os dias desse período já estão bloqueados.'; return; }
     let ok = 0, erro = '';
     for (const data of dias) { const r = await admin('block-date', { data }); if (r.ok) ok++; else erro = r.error || 'Erro ao bloquear.'; }
-    msg.textContent = ok ? ok + (ok === 1 ? ' dia bloqueado: ' : ' dias bloqueados: ') + 'de ' + fmtBR(p.de) + ' a ' + fmtBR(p.ate) + ', exceto domingos.' : erro;
+    msg.textContent = ok ? ok + (ok === 1 ? ' dia bloqueado: ' : ' dias bloqueados: ') + 'de ' + fmtBR(p.de) + ' a ' + fmtBR(p.ate) + ', exceto os dias sem atendimento.' : erro;
     $('bloq-de').value = ''; $('bloq-ate').value = '';
     loadBloqueados();
   };
@@ -648,7 +863,7 @@ async function loadAgenda() {
 }
 // ---------- Aba "Agenda": o calendário do mês ----------
 // O mês num relance: cada dia mostra quantos agendamentos tem; dia
-// bloqueado fica vermelho com ✕, domingo cinza, e um pontinho rosa marca
+// bloqueado fica vermelho com ✕, dia sem atendimento cinza, e um pontinho rosa marca
 // o dia do aniversário de alguma cliente. Tocar num dia mostra abaixo os
 // agendamentos daquele dia, em cartões compactos. A lista completa fica
 // na aba Agendamentos.
@@ -678,7 +893,7 @@ function renderAgendaCal() {
     const iso = bloqIso(agCalCursor.getFullYear(), agCalCursor.getMonth(), d);
     const n = (porDia[iso] || []).length;
     const bloqueado = bloqLista.includes(iso);
-    const domingo = new Date(agCalCursor.getFullYear(), agCalCursor.getMonth(), d).getDay() === 0;
+    const domingo = horariosAdmin(iso).length === 0; // sem atendimento naquele dia
     const aniv = !!anivPorDia[String(agCalCursor.getMonth() + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0')];
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -686,7 +901,7 @@ function renderAgendaCal() {
     btn.textContent = d;
     if (n) { const ct = document.createElement('span'); ct.className = 'ag-count'; ct.textContent = n; btn.appendChild(ct); }
     if (aniv) { const dot = document.createElement('span'); dot.className = 'ag-aniv'; dot.title = 'Aniversário de cliente'; btn.appendChild(dot); }
-    btn.title = bloqueado ? 'Dia bloqueado' : domingo ? 'Domingo — studio fechado' : n ? n + (n === 1 ? ' agendamento' : ' agendamentos') : 'Sem agendamentos';
+    btn.title = bloqueado ? 'Dia bloqueado' : domingo ? 'Fechado — sem atendimento neste dia' : n ? n + (n === 1 ? ' agendamento' : ' agendamentos') : 'Sem agendamentos';
     btn.onclick = () => { agCalDia = iso; renderAgendaCal(); };
     cal.appendChild(btn);
   }
