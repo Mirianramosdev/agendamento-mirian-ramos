@@ -187,7 +187,22 @@
       <p class="step-sub">Cadastre aqui o cupom que você divulgar (por exemplo, no Instagram): a cliente digita o código no agendamento e o desconto entra sozinho nos valores. Nos agendamentos você vê qual cupom cada cliente usou.</p>
       <h3 id="cupom-form-titulo">Novo cupom</h3>
       <label for="cupom-codigo">Código do cupom</label><input id="cupom-codigo" placeholder="Ex.: NATAL10" autocomplete="off" autocapitalize="characters">
-      <label for="cupom-percentual">Desconto (%)</label><input id="cupom-percentual" type="number" min="1" max="90" step="1" placeholder="Ex.: 10">
+      <label for="cupom-modo">Aplicar em</label>
+      <select id="cupom-modo">
+        <option value="todos">Todos os procedimentos (mesma %)</option>
+        <option value="procedimento">Só um procedimento específico</option>
+        <option value="por_procedimento">Todos, com % diferente para cada um</option>
+      </select>
+      <div id="cupom-campo-percentual">
+        <label for="cupom-percentual">Desconto (%)</label><input id="cupom-percentual" type="number" min="1" max="90" step="0.01" placeholder="Ex.: 10">
+      </div>
+      <div id="cupom-campo-procedimento" class="hidden">
+        <label for="cupom-procedimento">Procedimento em que o cupom vale</label><select id="cupom-procedimento"></select>
+      </div>
+      <div id="cupom-campo-por-procedimento" class="hidden">
+        <p class="step-sub">Coloque a % de cada procedimento. Deixe <b>0 ou vazio</b> no que o cupom <b>não</b> vale. Exemplo para preço de modelo: se quer que um procedimento de R$ 170 saia por R$ 90, a % é 47,06.</p>
+        <div id="cupom-percentuais"></div>
+      </div>
       <label for="cupom-inicio">Vale para agendamentos de (opcional)</label><input id="cupom-inicio" type="date">
       <label for="cupom-fim">Até (opcional)</label><input id="cupom-fim" type="date">
       <p class="step-sub">O período é o <b>dia do atendimento</b>: por exemplo, de 24/12 até 25/12 só vale para quem agendar para a véspera ou o dia de Natal. Deixe vazio para valer em qualquer dia.</p>

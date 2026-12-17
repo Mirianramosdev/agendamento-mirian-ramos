@@ -442,7 +442,7 @@ function renderServices() {
     const b = document.createElement('button');
     b.className = 'servico' + (state.servico && state.servico.id === s.id ? ' sel' : '');
     b.innerHTML = (PHOTOS[s.id] ? `<img src="${PHOTOS[s.id]}" alt="">` : '') + `<b>${s.nome}</b><span>${BRL(s.preco)} &bull; 1h30 a 2h</span>`;
-    b.onclick = () => { state.servico = s; saveProgress(); renderServices(); renderPayment(); renderResumo(); };
+    b.onclick = () => { state.servico = s; saveProgress(); renderServices(); renderPayment(); renderResumo(); if (codigoCupomDigitado()) aplicarCupom(); }; // trocou o procedimento: cupom pode valer outra % (ou não valer) — confere de novo
     $('servicos').appendChild(b);
   });
 }

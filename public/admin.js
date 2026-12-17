@@ -300,9 +300,55 @@ function wireHorarios() {
 // Aqui ela cria, edita, desativa e apaga cupons e vê quantas vezes
 // cada um já foi usado. Quem valida de verdade é o servidor.
 let editandoCupom = null;
+
+let SERVICOS_CUPOM = [];
+const nomeServicoCupom = (id) => { const sv = SERVICOS_CUPOM.find((x) => x.id === id); return sv ? sv.nome : id; };
+function resumoCupom(c) {
+  if (c.modo === 'procedimento') return c.descontoPercentual + '% só em ' + nomeServicoCupom(c.procedimentoId);
+  if (c.modo === 'por_procedimento') {
+    const partes = Object.entries(c.percentuaisPorProcedimento || {}).map(([id, v]) => nomeServicoCupom(id) + ' ' + v + '%');
+    return '% por procedimento: ' + partes.join(' · ');
+  }
+  return c.descontoPercentual + '% em todos os procedimentos';
+}
+function montarCamposCupom(valores) {
+  const sel = $('cupom-procedimento');
+  if (sel) {
+    const atual = sel.value;
+    sel.innerHTML = '';
+    SERVICOS_CUPOM.filter((sv) => sv.ativo).forEach((sv) => {
+      const o = document.createElement('option'); o.value = sv.id; o.textContent = sv.nome + ' — ' + BRL(sv.preco); sel.appendChild(o);
+    });
+    if (atual) sel.value = atual;
+  }
+  const box = $('cupom-percentuais');
+  if (box) {
+    box.innerHTML = '';
+    SERVICOS_CUPOM.filter((sv) => sv.ativo).forEach((sv) => {
+      const linha = document.createElement('div'); linha.className = 'cupom-pct-linha';
+      const rotulo = document.createElement('label');
+      rotulo.textContent = sv.nome + ' (' + BRL(sv.preco) + ') — desconto %';
+      rotulo.htmlFor = 'cupom-pct-' + sv.id;
+      const input = document.createElement('input');
+      input.id = 'cupom-pct-' + sv.id; input.type = 'number'; input.min = '0'; input.max = '90'; input.step = '0.01';
+      input.placeholder = '0 = não vale';
+      input.dataset.servicoId = sv.id;
+      if (valores && valores[sv.id]) input.value = valores[sv.id];
+      linha.append(rotulo, input); box.appendChild(linha);
+    });
+  }
+}
+function atualizarModoCupom() {
+  const modo = $('cupom-modo') ? $('cupom-modo').value : 'todos';
+  if ($('cupom-campo-percentual')) $('cupom-campo-percentual').classList.toggle('hidden', modo === 'por_procedimento');
+  if ($('cupom-campo-procedimento')) $('cupom-campo-procedimento').classList.toggle('hidden', modo !== 'procedimento');
+  if ($('cupom-campo-por-procedimento')) $('cupom-campo-por-procedimento').classList.toggle('hidden', modo !== 'por_procedimento');
+}
 function limparFormCupom() {
   editandoCupom = null;
   $('cupom-codigo').value = ''; $('cupom-percentual').value = '';
+  if ($('cupom-modo')) $('cupom-modo').value = 'todos';
+  montarCamposCupom({}); atualizarModoCupom();
   $('cupom-inicio').value = ''; $('cupom-fim').value = '';
   $('cupom-limite').value = ''; $('cupom-descricao').value = '';
   $('cupom-ativo').value = 'true';
@@ -311,6 +357,8 @@ function limparFormCupom() {
   $('cancelar-cupom').classList.add('hidden');
 }
 async function loadCupons() {
+  const rs = await admin('services', {});
+  if (rs.ok) { SERVICOS_CUPOM = rs.services || []; montarCamposCupom(editandoCupom ? editandoCupom.percentuaisPorProcedimento : {}); atualizarModoCupom(); }
   const r = await admin('coupons', {});
   if (!r.ok) return;
   renderCupons(r.coupons || []);
@@ -327,7 +375,7 @@ function renderCupons(cupons) {
     info.className = 'cupom-info';
     const titulo = document.createElement('span');
     titulo.className = 'cupom-codigo';
-    titulo.textContent = c.codigo + ' — ' + c.descontoPercentual + '% de desconto';
+    titulo.textContent = c.codigo + ' — ' + resumoCupom(c);
     info.appendChild(titulo);
     const selos = document.createElement('span');
     selos.className = 'svc-card-badges';
@@ -350,7 +398,11 @@ function renderCupons(cupons) {
     editar.onclick = () => {
       editandoCupom = c;
       $('cupom-codigo').value = c.codigo;
-      $('cupom-percentual').value = c.descontoPercentual;
+      $('cupom-percentual').value = c.descontoPercentual || '';
+      if ($('cupom-modo')) $('cupom-modo').value = c.modo || 'todos';
+      montarCamposCupom(c.percentuaisPorProcedimento || {});
+      if ($('cupom-procedimento') && c.procedimentoId) $('cupom-procedimento').value = c.procedimentoId;
+      atualizarModoCupom();
       $('cupom-inicio').value = c.validadeInicio || '';
       $('cupom-fim').value = c.validadeFim || '';
       $('cupom-limite').value = c.limiteUsos || '';
@@ -365,7 +417,7 @@ function renderCupons(cupons) {
     const alternar = document.createElement('button'); alternar.type = 'button'; alternar.className = 'sec';
     alternar.textContent = c.ativo ? 'Desativar' : 'Ativar';
     alternar.onclick = async () => {
-      const r = await admin('coupon-save', { id: c.id, codigo: c.codigo, descontoPercentual: c.descontoPercentual, validadeInicio: c.validadeInicio, validadeFim: c.validadeFim, limiteUsos: c.limiteUsos, descricao: c.descricao, ativo: !c.ativo });
+      const r = await admin('coupon-save', { id: c.id, codigo: c.codigo, descontoPercentual: c.descontoPercentual, modo: c.modo || 'todos', procedimentoId: c.procedimentoId || '', percentuaisPorProcedimento: c.percentuaisPorProcedimento || {}, validadeInicio: c.validadeInicio, validadeFim: c.validadeFim, limiteUsos: c.limiteUsos, descricao: c.descricao, ativo: !c.ativo });
       if (!r.ok) return ($('cupom-msg').textContent = r.error || 'Não foi possível salvar.');
       $('cupom-msg').textContent = c.ativo ? 'Cupom ' + c.codigo + ' desativado: ninguém mais consegue usar.' : 'Cupom ' + c.codigo + ' ativado de novo.';
       renderCupons(r.coupons || []);
@@ -386,19 +438,38 @@ function renderCupons(cupons) {
 }
 function wireCupons() {
   if (!$('salvar-cupom')) return;
+  if ($('cupom-modo')) $('cupom-modo').onchange = atualizarModoCupom;
   $('cancelar-cupom').onclick = () => { limparFormCupom(); $('cupom-msg').textContent = ''; };
   $('salvar-cupom').onclick = async () => {
     const codigo = $('cupom-codigo').value.trim().toUpperCase();
+    const modo = $('cupom-modo') ? $('cupom-modo').value : 'todos';
     const pct = Number($('cupom-percentual').value);
     if (!codigo) return ($('cupom-msg').textContent = 'Digite o código do cupom, por exemplo NATAL10.');
-    if (!(pct >= 1 && pct <= 90)) return ($('cupom-msg').textContent = 'Coloque o desconto em %: um número de 1 a 90, por exemplo 10.');
+    let percentuais = {};
+    if (modo === 'por_procedimento') {
+      document.querySelectorAll('#cupom-percentuais input').forEach((input) => {
+        const v = Number(input.value);
+        if (v > 0) percentuais[input.dataset.servicoId] = v;
+      });
+      if (!Object.keys(percentuais).length)
+        return ($('cupom-msg').textContent = 'Coloque a % de pelo menos um procedimento (0 ou vazio = cupom não vale para ele).');
+      if (Object.values(percentuais).some((v) => !(v >= 1 && v <= 90)))
+        return ($('cupom-msg').textContent = 'Cada % precisa ser de 1 a 90.');
+    } else {
+      if (!(pct >= 1 && pct <= 90)) return ($('cupom-msg').textContent = 'Coloque o desconto em %: um número de 1 a 90, por exemplo 10.');
+      if (modo === 'procedimento' && !($('cupom-procedimento') && $('cupom-procedimento').value))
+        return ($('cupom-msg').textContent = 'Escolha o procedimento em que este cupom vale.');
+    }
     const btn = $('salvar-cupom');
     btn.disabled = true;
     try {
       const r = await admin('coupon-save', {
         id: editandoCupom ? editandoCupom.id : '',
         codigo,
-        descontoPercentual: pct,
+        descontoPercentual: modo === 'por_procedimento' ? 0 : pct,
+        modo,
+        procedimentoId: modo === 'procedimento' ? $('cupom-procedimento').value : '',
+        percentuaisPorProcedimento: percentuais,
         validadeInicio: $('cupom-inicio').value,
         validadeFim: $('cupom-fim').value,
         limiteUsos: $('cupom-limite').value,
@@ -410,7 +481,7 @@ function wireCupons() {
       limparFormCupom();
       $('cupom-msg').textContent = eraEdicao
         ? 'Pronto! Cupom ' + codigo + ' atualizado.'
-        : 'Pronto! Cupom ' + codigo + ' criado com ' + pct + '% de desconto. Agora é só divulgar o código para as clientes digitarem no agendamento.';
+        : 'Pronto! Cupom ' + codigo + ' criado. Agora é só divulgar o código para as clientes digitarem no agendamento.';
       renderCupons(r.coupons || []);
     } finally { btn.disabled = false; }
   };

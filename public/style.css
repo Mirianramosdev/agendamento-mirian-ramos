@@ -421,3 +421,5 @@ footer p{margin:4px 0}
 .cupom-info{display:flex;flex-direction:column;gap:4px;min-width:0}
 .cupom-codigo{font-family:Georgia,"Times New Roman",serif;font-size:1.1rem;font-weight:600;color:var(--olive-dark)}
 .cupom-detalhe{color:var(--muted);font-size:.95rem}
+.cupom-pct-linha{margin:8px 0}
+.cupom-pct-linha label{display:block;margin-bottom:4px}
