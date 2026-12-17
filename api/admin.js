@@ -139,7 +139,7 @@ module.exports = async (req, res) => {
       const cupom = vCupom.cupom;
 
       // Preço SEMPRE do servidor — nunca do que veio do navegador.
-      // Cupom primeiro; depois sinal 50% / Pix integral com mais 5% /
+      // Cupom é o valor final: sinal 50% dele / Pix integral ele exato /
       // cartão e pagar no dia pelo valor com cupom.
       const valores = L.calcularValores(svc.preco, cupom ? vCupom.descontoPercentual : 0, body.pagamento);
       const preco = valores.preco;

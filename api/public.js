@@ -170,8 +170,8 @@ module.exports = async (req, res) => {
       // Preço SEMPRE do servidor — nunca do que veio do navegador.
       // Primeiro o cupom sobre o preço do procedimento; depois as
       // regras de sempre sobre o valor com cupom: sinal 50%, Pix
-      // integral mais 5% de desconto, cartão o valor com cupom (sem os
-      // 5% do Pix), pagar no dia o valor com cupom.
+      // integral é o valor com cupom exato (os 5% do Pix não somam com
+      // cupom), cartão e pagar no dia são o valor com cupom.
       const valores = L.calcularValores(svc.preco, cupom ? vCupom.descontoPercentual : 0, b.pagamento);
       const preco = valores.preco;
       const valorAgora = valores.valorAgora;

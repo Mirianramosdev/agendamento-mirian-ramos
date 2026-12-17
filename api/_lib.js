@@ -243,10 +243,11 @@ function textoDiasFechados(schedule) {
 // agendamento e o desconto entra sozinho. Quem decide é o servidor:
 // a página pública só pergunta se o código vale (sem ver a lista de
 // cupons) e a reserva recalcula todos os valores aqui.
-// Ordem dos descontos: primeiro o cupom sobre o preço do procedimento;
-// depois as regras de sempre sobre o valor já com cupom (Pix integral
-// ganha mais 5%, sinal é 50%, cartão é o valor com cupom, pagar no dia
-// é o valor com cupom). Na reserva, `preco` é o valor FINAL com cupom
+// Ordem dos descontos (decisão da Mirian, 2026-12-17): com cupom, o
+// valor com cupom é o valor FINAL — os 5% do Pix integral NÃO somam
+// (ex.: modelo de R$ 90 paga R$ 90 no Pix integral). Sem cupom, o Pix
+// integral mantém os 5% de desconto de sempre. Sinal é 50% do valor
+// com cupom, cartão e pagar no dia são o valor com cupom. Na reserva, `preco` é o valor FINAL com cupom
 // (é ele que Pix/cartão/finanças/dashboard usam) e ficam guardados
 // também valorOriginal, descontoCupom, cupomCodigo e cupomPercentual,
 // para a Mirian saber que a cliente veio daquela promoção.
@@ -445,15 +446,16 @@ async function devolverUsoCupom(booking) {
   if (restantes < 0) await kv.incr('coupon:uses:' + booking.cupomId); // nunca abaixo de zero
 }
 // Valores da reserva a partir do preço do procedimento e do cupom.
-// preco (final, com cupom) é o que o resto do sistema usa; o desconto
-// do Pix integral (5%) e o sinal (50%) incidem sobre esse valor final.
+// preco (final, com cupom) é o que o resto do sistema usa. Pix integral:
+// com cupom paga o valor com cupom exato (sem somar os 5%); sem cupom,
+// 5% de desconto. Sinal é 50% do valor final.
 function calcularValores(precoOriginal, descontoPercentual, pagamento) {
   const original = money(precoOriginal);
   const pct = Number(descontoPercentual) || 0;
   const preco = pct > 0 ? money(original * (1 - pct / 100)) : original;
   const descontoCupom = money(original - preco);
   const valorAgora = pagamento === 'pix_sinal' ? money(preco * 0.5)
-    : pagamento === 'pix_integral' ? money(preco * 0.95)
+    : pagamento === 'pix_integral' ? (pct > 0 ? preco : money(preco * 0.95))
     : pagamento === 'cartao_integral' ? preco : 0;
   return { valorOriginal: original, preco, descontoCupom, valorAgora };
 }
@@ -828,7 +830,8 @@ async function criarLinkInfinitePayGenerico(cfg, { descricao, valorCentavos, ord
 }
 // Cria o link de pagamento da reserva. O valor enviado é EXATAMENTE o que
 // a cliente deve pagar agora (sinal = 50% do preço cheio, sem desconto;
-// integral = preço já com os 5% de desconto) — nenhum desconto extra é
+// integral = valor final já calculado: com cupom, o valor do cupom;
+// sem cupom, preço com 5% de desconto) — nenhum desconto extra é
 // aplicado na InfinitePay. Devolve a URL, ou '' se algo falhar (aí o
 // fluxo volta para a chave Pix + comprovante no WhatsApp, como antes).
 async function criarLinkInfinitePay(cfg, booking, origin) {
@@ -965,7 +968,8 @@ function emailPagadorMP(cfg, origin) {
 // se algo falhar (aí o fluxo cai para o link da InfinitePay, se houver,
 // ou para a chave Pix + comprovante — a reserva nunca se perde).
 // Valor EXATO que a cliente deve pagar agora: sinal = 50% do preço
-// cheio, sem desconto; integral = preço já com os 5% de desconto.
+// cheio, sem desconto; integral = valor final já calculado (com cupom,
+// o valor do cupom; sem cupom, preço com 5% de desconto).
 async function criarPixMercadoPago(cfg, booking, origin) {
   const partesNome = String(booking.nome || '').trim().split(/\s+/);
   const expiraEm = new Date(Date.now() + MP_EXPIRACAO_MIN * 60 * 1000);
