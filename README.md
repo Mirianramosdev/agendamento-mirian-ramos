@@ -51,7 +51,8 @@ sistema-vercel/
   Blindagem R$ 90 · Esmaltação em Gel R$ 60 · Manutenção + Nail Art R$ 140 ·
   Manutenção Simples R$ 120 · Remoção de esmaltação em gel R$ 50 ·
   Remoção de alongamento R$ 80. Duração 1h30 a 2h.
-- Horários: seg a sex 18:30 e 20:00 · sábado 14:00, 16:00, 18:00 e 20:00 ·
+- Horários (padrão inicial, editável na área dela — ver abaixo):
+  seg a sex 18:30 e 20:00 · sábado 14:00, 16:00, 18:00 e 20:00 ·
   domingo fechado.
 - Endereço: Rua Santa Fé, 242S, Centro, Lucas do Rio Verde, CEP 78460-019.
 - WhatsApp: (79) 99862-8286.
@@ -63,6 +64,30 @@ sistema-vercel/
 - **Data de início: 25/01/2027** (padrão). Antes dessa data nenhum dia pode
   ser agendado. A Mirian muda a data em Área da Mirian → Configurações →
   "Data de início dos atendimentos", quando confirmar a data exata.
+
+## Dias e horários de atendimento (editáveis pela Mirian)
+
+Na área dela, aba **Dias e horários**, a Mirian muda sozinha:
+
+- **Sua semana normal**: para cada dia da semana, **Atende / Não atende**
+  e os horários daquele dia (adicionar pelo campo de hora, tirar pelo ✕).
+  Ao salvar, o texto do topo do site (embaixo da logomarca), o passo 2 e
+  o rodapé passam a mostrar os horários novos, e o calendário só oferece
+  esses horários. Dias seguidos com os mesmos horários viram um grupo só
+  no texto (ex.: "Seg a sex, 18h30 e 20h · Sábado, 14h, 16h, 18h e 20h").
+- **Horário especial em um dia específico**: uma data com horários
+  próprios (ex.: o dia de folga da escala 5x2, que muda toda semana, com
+  o dia inteiro aberto — 08:00, 10:00, 13:00...) ou fechada. Vale só para
+  aquele dia e manda mais que a semana normal; apagar o dia especial
+  volta para a semana normal.
+
+Detalhes: fica guardado na config do KV (`schedule` /
+`scheduleExceptions`, JSON); config antiga sem esses campos usa a semana
+padrão de sempre. A validação é no servidor (horário fora da agenda é
+recusado, inclusive no agendamento manual; horário de hoje que já passou
+não aparece nem reserva). **Dia bloqueado ganha de tudo**: se um dia
+especial também estiver bloqueado, nenhuma cliente agenda nele até ela
+desbloquear — a tela avisa isso ao salvar.
 
 ## Bloquear um dia em que ela não vai atender
 
