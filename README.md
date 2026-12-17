@@ -132,6 +132,83 @@ quando a reserva é criada; **cancelar ou apagar a reserva devolve o uso**
 (sem devolver duas vezes). A lista de cupons nunca vai para a página
 pública. O agendamento manual da Mirian também aceita cupom.
 
+## Pacotes mensais + Esmaltação em Gel — Pé (2026-12-17)
+
+Procedimento novo **Esmaltação em Gel — Pé** (R$ 60, mesmo preço da mão):
+entra na lista já salva por migração em `listServices()` copiando o preço
+atual da esmaltação da mão, sem mexer em edições dela; se já existir um
+procedimento com esse nome (mesmo desativado), não duplica nem reativa.
+Foto do procedimento e cupom por procedimento incluem o pé normalmente.
+
+Na página da cliente, o passo 1 tem a escolha **Agendamento avulso** ou
+**Pacotes mensais**. São 10 pacotes (de/por editáveis na aba Pacotes):
+
+| Pacote | Conteúdo | De | Por |
+|---|---|---|---|
+| Alongamento + Nail Art | aplicação + 2 manutenções com nail art | R$ 450 | R$ 399 |
+| Alongamento Simples | aplicação + 2 manutenções simples | R$ 380 | R$ 339 |
+| Blindagem | 2 sessões | R$ 160 | R$ 144 |
+| Esmaltação em Gel (mão) | 2 sessões | R$ 120 | R$ 108 |
+| Esmaltação Mão + Pé | 2 visitas mão+pé | R$ 240 | R$ 216 |
+| Blindagem + Pé | 2 visitas mão+pé | R$ 280 | R$ 252 |
+| Alongamento + Nail Art + Pé | aplicação + 2 manutenções com pé nas visitas de manutenção | R$ 570 | R$ 513 |
+| Alongamento Simples + Pé | aplicação + 2 manutenções com pé nas visitas de manutenção | R$ 500 | R$ 450 |
+| Manutenção + Nail Art + Pé | 2 manutenções com nail art + 2 pés | R$ 400 | R$ 360 |
+| Manutenção Simples + Pé | 2 manutenções simples + 2 pés | R$ 360 | R$ 324 |
+
+Regras (texto na página): a cliente agenda **dia e horário de todas as
+sessões na compra**, em ordem, com espaçamento mínimo de 10 dias entre
+aplicação/manutenções (ideal 15–20) e 7 dias nos demais; validade de 40
+dias da primeira sessão, cobrindo a última sessão agendada; pessoal e
+intransferível; falta sem aviso conta sessão usada; imprevisto, falar com
+a Mirian para ver a troca de dia/horário. Pagamento **só adiantado, Pix
+integral ou cartão de crédito** (sem sinal, sem pagar no dia, sem cupom e
+sem os 5% extras do Pix — o preço do pacote já é o final). Débito online
+não é oferecido (não existe no checkout atual).
+
+Visita **mão+pé** tem dois procedimentos na mesma visita e dura 3h30
+(`duracaoMin: 210`, "cerca de 3h30 a 4h"): só começa onde cabe inteira
+nos horários do dia (fim até o fechamento, último horário + 2h) e bloqueia
+todos os horários sobrepostos — dia de semana às 18:30 bloqueia 18:30 e
+20:00 e termina 22:00; sábado 14:00/16:00/18:00 cabem, 20:00 não. A
+reserva guarda `servicoIds`, `duracaoMin`, `fim` e `slotsBloqueados`;
+cancelar/apagar/remarcar libera/bloqueia todos. O evento do Google Agenda
+usa a duração real. Agendamento avulso não muda.
+
+Créditos: cada sessão agendada consome o crédito do(s) procedimento(s)
+(contadores atômicos `package:used:<pacote>:<procedimento>`). Cancelar ou
+apagar uma sessão devolve o crédito uma vez só, para remarcar dentro da
+validade: ao agendar avulso com nome + WhatsApp + nascimento exatos da
+compra, o site oferece **"Usar meu pacote"** (nada a pagar, sem cupom).
+Pacote não pago, vencido, esgotado, cancelado, identidade ou procedimento
+diferente não usa crédito — tudo conferido no servidor.
+
+Área da Mirian, aba **Pacotes mensais**: pacotes vendidos agrupados por
+cliente (selo "Pacote mensal — já pago/aguardando pagamento", próxima
+sessão, sessões com datas/status, restantes por procedimento, validade),
+marcar pago/não pago, ajustar restantes, cancelar pacote, cadastrar
+pacote vendido pessoalmente (créditos livres) e editar de/por/ativo dos
+pacotes à venda (quem já comprou mantém o snapshot da compra). Em
+Dashboard, Agenda, Agendamentos, Clientes e Finanças toda sessão de
+pacote mostra o selo **"💛 Pacote mensal — já pago · sessão x de y"**,
+procedimentos, duração mão+pé e o valor total do pacote — para ela nunca
+cobrar de novo. Botão **Trocar dia/hora** em Agendamentos remarca
+mantendo pagamento/crédito (validade acompanha se passar dela). No
+agendamento manual há "Usar crédito do pacote mensal da cliente".
+
+Finanças/dashboard: a receita entra **uma vez**, na reserva da compra
+(valor do pacote quando pago); sessões de crédito têm preço 0 e não
+contam de novo (a economia do pacote aparece separada). Fidelidade: cada
+sessão de pacote conta como agendamento finalizado, igual ao avulso.
+Modo festivo, dias bloqueados, horários editáveis, Google Agenda e push
+valem para as sessões do pacote como para qualquer reserva.
+
+Foto do procedimento continua **grande, largura total do cartão, acima do
+nome** (como está no site hoje) — a miniatura ao lado do nome foi só um
+exemplo, não foi publicada, e o código local foi revertido para o formato
+atual. Service worker em `mirian-ramos-v10`.
+
+
 ## Bloquear um dia em que ela não vai atender
 
 1. Abrir `/admin` e entrar com a senha.
