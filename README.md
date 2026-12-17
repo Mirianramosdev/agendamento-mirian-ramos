@@ -92,8 +92,11 @@ desbloquear — a tela avisa isso ao salvar.
 ## Cupons de desconto (aba "Cupons" da área da Mirian)
 
 Na área dela, aba **Cupons**, a Mirian cadastra o cupom que divulgar (por
-exemplo, no Instagram): código (ex.: `NATAL10`), desconto em % (1 a 90),
-período opcional do **dia do atendimento** (de/até — ex.: 24/12 a 25/12 só
+exemplo, no Instagram): código (ex.: `NATAL10`), desconto em % (1 a 90) e
+**onde o cupom se aplica** — todos os procedimentos com a mesma %, só um
+procedimento específico, ou todos com % diferente para cada um (0/vazio
+num procedimento = cupom não vale para ele; ex.: preço de modelo diferente
+por procedimento com um código só). Também período opcional do **dia do atendimento** (de/até — ex.: 24/12 a 25/12 só
 vale para quem agendar para a véspera ou o dia de Natal), limite de usos
 opcional (vazio = ilimitado), descrição opcional e ativo/desativado. Na
 lista ela vê quantas vezes cada cupom já foi usado e pode editar, desativar
@@ -106,8 +109,9 @@ minúsculas) e, se valer, o desconto entra sozinho em todos os valores
 (resumo e detalhe do pagamento mostram valor original, desconto do cupom e
 valor final). Código digitado mas inválido/não aplicado **trava a
 confirmação** com explicação — a cliente corrige ou apaga o campo, nunca
-paga o valor cheio achando que o desconto entrou. Trocar o dia do
-agendamento confere o cupom de novo.
+paga o valor cheio achando que o desconto entrou. Trocar o dia **ou o procedimento** do agendamento confere o cupom de novo
+(a % pode mudar, ou o cupom pode não valer para o novo procedimento —
+nesse caso a confirmação trava com explicação).
 
 Ordem dos descontos: **primeiro o cupom** sobre o preço do procedimento;
 depois as regras de sempre sobre o valor já com cupom — Pix integral ganha
