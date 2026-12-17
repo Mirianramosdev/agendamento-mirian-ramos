@@ -423,3 +423,18 @@ footer p{margin:4px 0}
 .cupom-detalhe{color:var(--muted);font-size:.95rem}
 .cupom-pct-linha{margin:8px 0}
 .cupom-pct-linha label{display:block;margin-bottom:4px}
+
+/* Menu hambúrguer do admin */
+.admin-topbar{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:12px;padding:10px 4px;background:var(--bg,#f6efdd);border-bottom:1.5px solid var(--border-strong)}
+#menu-btn{display:inline-flex;align-items:center;gap:8px;padding:10px 16px;min-height:44px;background:var(--olive);color:#fff;border:1.5px solid var(--olive);border-radius:999px;font-weight:700;cursor:pointer}
+.admin-aba-atual{font-weight:700;color:var(--olive-dark)}
+.menu-overlay{position:fixed;inset:0;background:rgba(60,50,30,.45);z-index:50}
+.menu-drawer{position:fixed;top:0;left:0;bottom:0;width:min(300px,85vw);z-index:60;background:#fbf6e9;border-right:1.5px solid var(--border-strong);box-shadow:4px 0 24px rgba(60,50,30,.25);transform:translateX(-105%);transition:transform .25s ease;display:flex;flex-direction:column;padding:16px;overflow-y:auto}
+.menu-drawer.aberto{transform:translateX(0)}
+.menu-drawer-head{display:flex;align-items:center;justify-content:space-between;font-weight:800;color:var(--olive-dark);font-size:1.1rem;margin-bottom:12px}
+#menu-fechar{background:transparent;border:none;font-size:1.2rem;min-width:44px;min-height:44px;cursor:pointer;color:var(--olive-dark)}
+.menu-itens{display:flex;flex-direction:column;gap:6px}
+.menu-itens button{text-align:left;padding:12px 14px;min-height:48px;background:var(--surface);color:var(--olive-dark);border:1.5px solid var(--border-strong);border-radius:12px;font-weight:600;cursor:pointer}
+.menu-itens button.active{background:var(--olive);border-color:var(--olive);color:#fff}
+.menu-sair{margin-top:auto;padding:12px 14px;min-height:48px;background:transparent;color:var(--olive-dark);border:1.5px solid var(--border-strong);border-radius:12px;font-weight:700;cursor:pointer;text-align:left}
+body.menu-aberto{overflow:hidden}

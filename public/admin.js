@@ -672,7 +672,29 @@ async function setupNovoAgendamento() {
     loadAgenda(); loadAgendaCal(); loadClientes();
   };
 }
+function abrirMenu() {
+  $('menu-drawer').classList.add('aberto');
+  $('menu-drawer').setAttribute('aria-hidden', 'false');
+  $('menu-overlay').classList.remove('hidden');
+  $('menu-btn').setAttribute('aria-expanded', 'true');
+  document.body.classList.add('menu-aberto');
+  const ativo = document.querySelector('#menu-drawer [data-tab].active');
+  if (ativo) ativo.focus();
+}
+function fecharMenu() {
+  const drawer = $('menu-drawer');
+  if (!drawer || !drawer.classList.contains('aberto')) return;
+  drawer.classList.remove('aberto');
+  drawer.setAttribute('aria-hidden', 'true');
+  $('menu-overlay').classList.add('hidden');
+  $('menu-btn').setAttribute('aria-expanded', 'false');
+  document.body.classList.remove('menu-aberto');
+}
 function wire() {
+  $('menu-btn').onclick = abrirMenu;
+  $('menu-fechar').onclick = () => { fecharMenu(); $('menu-btn').focus(); };
+  $('menu-overlay').onclick = () => { fecharMenu(); $('menu-btn').focus(); };
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { fecharMenu(); $('menu-btn').focus(); } });
   document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => {
     document.querySelectorAll('[data-tab]').forEach((x) => x.classList.remove('active'));
     b.classList.add('active');
@@ -686,6 +708,8 @@ function wire() {
     if (b.dataset.tab === 'clientes') loadClientes();
     if (b.dataset.tab === 'bloqueados') loadBloqueados();
     if (b.dataset.tab === 'horarios' && !AGENDA_CARREGADA) loadHorarios();
+    $('aba-atual').textContent = b.textContent.trim();
+    fecharMenu();
   });
   document.querySelectorAll('[data-per]').forEach((b) => b.onclick = () => {
     document.querySelectorAll('[data-per]').forEach((x) => x.classList.remove('active'));

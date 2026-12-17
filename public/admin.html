@@ -31,14 +31,29 @@
   </section>
 
   <div id="app" class="hidden">
-    <div class="tabs">
-      <button data-tab="dashboard" class="active">Dashboard</button><button data-tab="agenda">Agenda</button><button data-tab="agendamentos">Agendamentos</button><button data-tab="horarios">Dias e horários</button><button data-tab="bloqueados">Dias bloqueados</button><button data-tab="clientes">Clientes</button>
-      <button data-tab="relatorio">Relatório</button><button data-tab="financas">Finanças</button>
-      <button data-tab="estoque">Estoque</button><button data-tab="procedimentos">Procedimentos</button>
-      <button data-tab="cupons">Cupons</button>
-      <button data-tab="config">Configurações</button>
-      <button class="sec" id="sair">Sair</button>
+    <div class="admin-topbar">
+      <button id="menu-btn" type="button" aria-label="Abrir menu" aria-expanded="false" aria-controls="menu-drawer"><span aria-hidden="true">☰</span> Menu</button>
+      <span class="admin-aba-atual" id="aba-atual">Dashboard</span>
     </div>
+    <div class="menu-overlay hidden" id="menu-overlay"></div>
+    <nav class="menu-drawer" id="menu-drawer" aria-label="Menu da Área da Mirian" aria-hidden="true">
+      <div class="menu-drawer-head"><span>Menu</span><button id="menu-fechar" type="button" aria-label="Fechar menu">✕</button></div>
+      <div class="menu-itens">
+        <button data-tab="dashboard" class="active">Dashboard</button>
+        <button data-tab="agenda">Agenda</button>
+        <button data-tab="agendamentos">Agendamentos</button>
+        <button data-tab="horarios">Dias e horários</button>
+        <button data-tab="bloqueados">Dias bloqueados</button>
+        <button data-tab="clientes">Clientes</button>
+        <button data-tab="relatorio">Relatório</button>
+        <button data-tab="financas">Finanças</button>
+        <button data-tab="estoque">Estoque</button>
+        <button data-tab="procedimentos">Procedimentos</button>
+        <button data-tab="cupons">Cupons</button>
+        <button data-tab="config">Configurações</button>
+      </div>
+      <button class="sec menu-sair" id="sair">Sair</button>
+    </nav>
 
     <section class="step" id="tab-dashboard">
       <div class="step-head"><span class="step-num" aria-hidden="true">✦</span><h2 id="dash-saudacao">Olá, Mirian</h2></div>
