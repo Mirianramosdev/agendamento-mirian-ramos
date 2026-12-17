@@ -134,14 +134,14 @@ module.exports = async (req, res) => {
 
       // Cupom de desconto (opcional, se a cliente falou o código para a
       // Mirian): mesma conferência da página pública, no servidor.
-      const vCupom = await L.validarCupomParaReserva(cfg, body.cupomCodigo, data);
+      const vCupom = await L.validarCupomParaReserva(cfg, body.cupomCodigo, data, svc);
       if (!vCupom.ok) return L.send(res, 400, { ok: false, error: vCupom.error });
       const cupom = vCupom.cupom;
 
       // Preço SEMPRE do servidor — nunca do que veio do navegador.
       // Cupom primeiro; depois sinal 50% / Pix integral com mais 5% /
       // cartão e pagar no dia pelo valor com cupom.
-      const valores = L.calcularValores(svc.preco, cupom ? cupom.descontoPercentual : 0, body.pagamento);
+      const valores = L.calcularValores(svc.preco, cupom ? vCupom.descontoPercentual : 0, body.pagamento);
       const preco = valores.preco;
       const valorAgora = valores.valorAgora;
       const id = L.uid();
@@ -158,7 +158,7 @@ module.exports = async (req, res) => {
         }
       }
 
-      const booking = { id, data, hora, servicoId: svc.id, servico: svc.nome, preco, valorOriginal: valores.valorOriginal, descontoCupom: valores.descontoCupom, cupomId: cupom ? cupom.id : '', cupomCodigo: cupom ? cupom.codigo : '', cupomPercentual: cupom ? cupom.descontoPercentual : 0, nome, whatsapp: whats, nascimento: nasc, pagamento: body.pagamento, valorAgora, status: 'confirmado', pago: !!body.pago, eventId: '', cancelado: false, origem: 'admin', criadoEm: new Date().toISOString() };
+      const booking = { id, data, hora, servicoId: svc.id, servico: svc.nome, preco, valorOriginal: valores.valorOriginal, descontoCupom: valores.descontoCupom, cupomId: cupom ? cupom.id : '', cupomCodigo: cupom ? cupom.codigo : '', cupomPercentual: cupom ? vCupom.descontoPercentual : 0, nome, whatsapp: whats, nascimento: nasc, pagamento: body.pagamento, valorAgora, status: 'confirmado', pago: !!body.pago, eventId: '', cancelado: false, origem: 'admin', criadoEm: new Date().toISOString() };
       await L.saveBooking(booking);
       let calendarOk = false;
       try { const evId = await L.createCalendarEvent(cfg, booking); if (evId) { booking.eventId = evId; await L.saveBooking(booking); calendarOk = true; } } catch (e) { calendarOk = false; }
@@ -217,7 +217,7 @@ module.exports = async (req, res) => {
       const existentes = cfg.coupons || [];
       if (editandoId && !existentes.find((c) => c.id === editandoId))
         return L.send(res, 404, { ok: false, error: 'Cupom não encontrado.' });
-      const v = L.validarCupomInput(body, existentes, editandoId);
+      const v = L.validarCupomInput(body, existentes, editandoId, await L.listServices());
       if (!v.ok) return L.send(res, 400, { ok: false, error: v.error });
       let lista;
       if (editandoId) lista = existentes.map((c) => (c.id === editandoId ? { ...v.cupom, id: editandoId } : c));

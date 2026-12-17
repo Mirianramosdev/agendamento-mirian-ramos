@@ -111,12 +111,12 @@ module.exports = async (req, res) => {
       const b = L.readBody(req);
       const codigo = L.normalizarCodigoCupom(b.codigo);
       if (!codigo) return L.send(res, 200, { ok: true, valido: false, error: 'Digite o código do cupom.' });
-      const v = await L.validarCupomParaReserva(cfg, codigo, String(b.data || ''));
-      if (!v.ok) return L.send(res, 200, { ok: true, valido: false, codigo, error: v.error });
-      const resposta = { ok: true, valido: true, codigo: v.cupom.codigo, descontoPercentual: v.cupom.descontoPercentual, descricao: v.cupom.descricao || '' };
       const svc = b.servicoId ? await L.getService(String(b.servicoId)) : null;
+      const v = await L.validarCupomParaReserva(cfg, codigo, String(b.data || ''), svc && svc.ativo ? svc : null);
+      if (!v.ok) return L.send(res, 200, { ok: true, valido: false, codigo, error: v.error });
+      const resposta = { ok: true, valido: true, codigo: v.cupom.codigo, descontoPercentual: v.descontoPercentual, descricao: v.cupom.descricao || '' };
       if (svc && svc.ativo) {
-        const valores = L.calcularValores(svc.preco, v.cupom.descontoPercentual, 'pagar_no_dia');
+        const valores = L.calcularValores(svc.preco, v.descontoPercentual, 'pagar_no_dia');
         resposta.valorOriginal = valores.valorOriginal;
         resposta.descontoCupom = valores.descontoCupom;
         resposta.valorComCupom = valores.preco;
@@ -163,7 +163,7 @@ module.exports = async (req, res) => {
       // e limite de usos. Cupom inválido recusa a reserva com
       // explicação: nunca cobra o valor cheio de quem digitou um
       // código esperando o desconto.
-      const vCupom = await L.validarCupomParaReserva(cfg, b.cupomCodigo, data);
+      const vCupom = await L.validarCupomParaReserva(cfg, b.cupomCodigo, data, svc);
       if (!vCupom.ok) return L.send(res, 400, { ok: false, error: vCupom.error });
       const cupom = vCupom.cupom;
 
@@ -172,7 +172,7 @@ module.exports = async (req, res) => {
       // regras de sempre sobre o valor com cupom: sinal 50%, Pix
       // integral mais 5% de desconto, cartão o valor com cupom (sem os
       // 5% do Pix), pagar no dia o valor com cupom.
-      const valores = L.calcularValores(svc.preco, cupom ? cupom.descontoPercentual : 0, b.pagamento);
+      const valores = L.calcularValores(svc.preco, cupom ? vCupom.descontoPercentual : 0, b.pagamento);
       const preco = valores.preco;
       const valorAgora = valores.valorAgora;
       const id = L.uid();
@@ -192,7 +192,7 @@ module.exports = async (req, res) => {
         }
       }
 
-      const booking = { id, data, hora, servicoId: svc.id, servico: svc.nome, preco, valorOriginal: valores.valorOriginal, descontoCupom: valores.descontoCupom, cupomId: cupom ? cupom.id : '', cupomCodigo: cupom ? cupom.codigo : '', cupomPercentual: cupom ? cupom.descontoPercentual : 0, nome, whatsapp: whats, nascimento: nasc, pagamento: b.pagamento, valorAgora, status: 'confirmado', pago: false, eventId: '', cancelado: false, criadoEm: new Date().toISOString() };
+      const booking = { id, data, hora, servicoId: svc.id, servico: svc.nome, preco, valorOriginal: valores.valorOriginal, descontoCupom: valores.descontoCupom, cupomId: cupom ? cupom.id : '', cupomCodigo: cupom ? cupom.codigo : '', cupomPercentual: cupom ? vCupom.descontoPercentual : 0, nome, whatsapp: whats, nascimento: nasc, pagamento: b.pagamento, valorAgora, status: 'confirmado', pago: false, eventId: '', cancelado: false, criadoEm: new Date().toISOString() };
       await L.saveBooking(booking);
       let calendarOk = false;
       try { const evId = await L.createCalendarEvent(cfg, booking); if (evId) { booking.eventId = evId; await L.saveBooking(booking); calendarOk = true; } } catch (e) { calendarOk = false; }

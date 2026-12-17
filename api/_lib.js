@@ -253,6 +253,8 @@ function textoDiasFechados(schedule) {
 function normalizarCodigoCupom(codigo) {
   return String(codigo || '').trim().toUpperCase().replace(/\s+/g, '');
 }
+const MODOS_CUPOM = ['todos', 'procedimento', 'por_procedimento'];
+const pctCupom = (v) => Math.round(Number(v) * 100) / 100;
 function normalizarCupons(bruto) {
   const salvo = parseJsonSeguro(bruto, []);
   if (!Array.isArray(salvo)) return [];
@@ -260,12 +262,27 @@ function normalizarCupons(bruto) {
   for (const c of salvo) {
     if (!c || typeof c !== 'object') continue;
     const codigo = normalizarCodigoCupom(c.codigo);
+    if (!codigo) continue;
+    // Cupom antigo (sem modo) = todos os procedimentos, mesma %.
+    const modo = MODOS_CUPOM.includes(c.modo) ? c.modo : 'todos';
     const pct = Number(c.descontoPercentual);
-    if (!codigo || !(pct > 0)) continue;
+    const percentuais = {};
+    if (c.percentuaisPorProcedimento && typeof c.percentuaisPorProcedimento === 'object') {
+      for (const [id, v] of Object.entries(c.percentuaisPorProcedimento)) {
+        const n = Number(v);
+        if (id && n > 0 && n <= 90) percentuais[String(id)] = pctCupom(n);
+      }
+    }
+    if (modo === 'por_procedimento') {
+      if (!Object.keys(percentuais).length) continue;
+    } else if (!(pct > 0)) continue;
     out.push({
       id: String(c.id || codigo),
       codigo,
-      descontoPercentual: pct,
+      descontoPercentual: pct > 0 ? pctCupom(pct) : 0,
+      modo,
+      procedimentoId: modo === 'procedimento' ? String(c.procedimentoId || '') : '',
+      percentuaisPorProcedimento: modo === 'por_procedimento' ? percentuais : {},
       ativo: c.ativo !== false && c.ativo !== 'false',
       validadeInicio: DATA_RE.test(String(c.validadeInicio || '')) ? String(c.validadeInicio) : '',
       validadeFim: DATA_RE.test(String(c.validadeFim || '')) ? String(c.validadeFim) : '',
@@ -275,15 +292,55 @@ function normalizarCupons(bruto) {
   }
   return out;
 }
+// % que o cupom dá NESTE procedimento (0 = não se aplica a ele):
+// todos = mesma %; procedimento = só no escolhido;
+// por_procedimento = a % cadastrada para ele (0/vazio = não vale).
+function percentualCupomPara(cupom, servicoId) {
+  if (!cupom) return 0;
+  if (cupom.modo === 'procedimento')
+    return servicoId && cupom.procedimentoId === String(servicoId) ? Number(cupom.descontoPercentual) || 0 : 0;
+  if (cupom.modo === 'por_procedimento') {
+    const v = servicoId ? Number((cupom.percentuaisPorProcedimento || {})[String(servicoId)]) : 0;
+    return v > 0 ? v : 0;
+  }
+  return Number(cupom.descontoPercentual) || 0;
+}
 // Validação do que ela salva na aba: código repetido, desconto fora de
 // 1–90% ou período torto são recusados com explicação, nunca salvos.
-function validarCupomInput(body, existentes, editandoId) {
+function validarCupomInput(body, existentes, editandoId, servicos) {
   const codigo = normalizarCodigoCupom(body && body.codigo);
   if (!/^[A-Z0-9][A-Z0-9_-]{1,29}$/.test(codigo))
     return { ok: false, error: 'Código inválido: use letras e números, sem espaços, por exemplo NATAL10.' };
-  const pct = Number(body && body.descontoPercentual);
-  if (!(pct >= 1 && pct <= 90))
-    return { ok: false, error: 'Desconto inválido: coloque um número de 1 a 90 (por exemplo, 10 para 10%).' };
+  const modo = MODOS_CUPOM.includes(body && body.modo) ? body.modo : 'todos';
+  const listaServicos = Array.isArray(servicos) ? servicos : [];
+  const pctValido = (v) => Number(v) >= 1 && Number(v) <= 90;
+  let pct = Number(body && body.descontoPercentual);
+  let procedimentoId = '';
+  let percentuais = {};
+  if (modo === 'por_procedimento') {
+    const bruto = (body && body.percentuaisPorProcedimento) || {};
+    if (!bruto || typeof bruto !== 'object' || Array.isArray(bruto))
+      return { ok: false, error: 'Coloque a porcentagem de desconto de cada procedimento (0 ou vazio = cupom não vale para ele).' };
+    for (const [id, v] of Object.entries(bruto)) {
+      if (v === '' || v === null || v === undefined || Number(v) === 0) continue;
+      if (listaServicos.length && !listaServicos.find((sv) => sv.id === id))
+        return { ok: false, error: 'Procedimento não encontrado na lista de porcentagens do cupom.' };
+      if (!pctValido(v))
+        return { ok: false, error: 'Porcentagem inválida: cada desconto precisa ser de 1 a 90 (0 ou vazio = cupom não vale para aquele procedimento).' };
+      percentuais[String(id)] = pctCupom(v);
+    }
+    if (!Object.keys(percentuais).length)
+      return { ok: false, error: 'Coloque a porcentagem de pelo menos um procedimento.' };
+    pct = 0;
+  } else {
+    if (!pctValido(pct))
+      return { ok: false, error: 'Desconto inválido: coloque um número de 1 a 90 (por exemplo, 10 para 10%).' };
+    if (modo === 'procedimento') {
+      procedimentoId = String((body && body.procedimentoId) || '');
+      if (!procedimentoId || (listaServicos.length && !listaServicos.find((sv) => sv.id === procedimentoId)))
+        return { ok: false, error: 'Escolha o procedimento em que este cupom vale.' };
+    }
+  }
   const inicio = String((body && body.validadeInicio) || '').trim();
   const fim = String((body && body.validadeFim) || '').trim();
   if (inicio && !DATA_RE.test(inicio)) return { ok: false, error: 'Data inicial inválida.' };
@@ -304,7 +361,10 @@ function validarCupomInput(body, existentes, editandoId) {
     ok: true,
     cupom: {
       codigo,
-      descontoPercentual: Math.round(pct * 100) / 100,
+      descontoPercentual: pctCupom(pct),
+      modo,
+      procedimentoId,
+      percentuaisPorProcedimento: percentuais,
       ativo: !(body && (body.ativo === false || body.ativo === 'false')),
       validadeInicio: inicio,
       validadeFim: fim,
@@ -326,7 +386,7 @@ const fmtDataBRcupom = (iso) => String(iso || '').split('-').reverse().join('/')
 // atendimento dentro do período e limite de usos ainda não atingido).
 // As mensagens são para a cliente ler, simples e sem revelar os
 // outros cupons que a Mirian cadastrou.
-function avaliarCupom(cupom, data, usos) {
+function avaliarCupom(cupom, data, usos, servico) {
   if (!cupom || !cupom.ativo)
     return { ok: false, error: 'Cupom não encontrado ou não está ativo. Confira o código e tente de novo, ou apague o campo para agendar sem cupom.' };
   if (cupom.validadeInicio || cupom.validadeFim) {
@@ -339,17 +399,29 @@ function avaliarCupom(cupom, data, usos) {
   }
   if (cupom.limiteUsos && Number(usos || 0) >= cupom.limiteUsos)
     return { ok: false, error: 'Este cupom já atingiu o limite de usos. Apague o código para agendar sem cupom.' };
-  return { ok: true };
+  // Procedimento: cupom de um procedimento só (ou % por procedimento)
+  // não vale para os outros. Sem procedimento escolhido ainda, pede
+  // para escolher primeiro — nunca aplica desconto errado.
+  const servicoId = servico && typeof servico === 'object' ? servico.id : servico;
+  if (cupom.modo && cupom.modo !== 'todos') {
+    if (!servicoId)
+      return { ok: false, error: 'Escolha o procedimento primeiro: este cupom vale só para procedimentos específicos.' };
+    if (!(percentualCupomPara(cupom, servicoId) > 0)) {
+      const nome = servico && servico.nome ? ' para ' + servico.nome : ' para o procedimento escolhido';
+      return { ok: false, error: 'Este cupom não vale' + nome + '. Escolha outro procedimento ou apague o código para agendar sem cupom.' };
+    }
+  }
+  return { ok: true, descontoPercentual: percentualCupomPara(cupom, servicoId) };
 }
 // Procura o cupom pelo código digitado (maiúsculas/minúsculas tanto
 // faz) e confere se ele vale para o dia do agendamento.
-async function validarCupomParaReserva(cfg, codigoBruto, data) {
+async function validarCupomParaReserva(cfg, codigoBruto, data, servico) {
   const codigo = normalizarCodigoCupom(codigoBruto);
-  if (!codigo) return { ok: true, cupom: null };
+  if (!codigo) return { ok: true, cupom: null, descontoPercentual: 0 };
   const cupom = (cfg.coupons || []).find((c) => c.codigo === codigo) || null;
   if (!cupom) return { ok: false, error: avaliarCupom(null, data, 0).error };
-  const v = avaliarCupom(cupom, data, await usosDoCupom(cupom));
-  return v.ok ? { ok: true, cupom } : { ok: false, error: v.error };
+  const v = avaliarCupom(cupom, data, await usosDoCupom(cupom), servico);
+  return v.ok ? { ok: true, cupom, descontoPercentual: v.descontoPercentual } : { ok: false, error: v.error };
 }
 // Consome um uso do cupom de forma atômica (INCR do Redis): se duas
 // clientes usarem a última vaga ao mesmo tempo, só uma passa — a outra
@@ -990,4 +1062,4 @@ function originFromReq(req) {
   return host ? proto + '://' + host : 'https://agendamento-mirian-ramos.vercel.app';
 }
 
-module.exports = { kv, DEFAULT_CONFIG, DEFAULT_SCHEDULE, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, cuiabaTodayStr, cuiabaNowStr, normalizarHorarios, normalizarSchedule, normalizarExcecoes, validarSchedule, validarExcecao, horariosDoDia, textoHorarios, textoDiasFechados, normalizarCodigoCupom, normalizarCupons, validarCupomInput, usosDoCupom, cuponsComUsos, salvarCupons, avaliarCupom, validarCupomParaReserva, consumirUsoCupom, devolverUsoCupom, calcularValores, cuiabaDataExtenso, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking, PAGAMENTO_LABEL, valorRecebido, statusPagamento, dashboardData, infiniteTagLimpa, infiniteConfigurado, criarLinkInfinitePay, testarConexaoInfinitePay, verificarPagamentoInfinitePay, marcarPagoInfinitePay, mpConfigurado, criarPixMercadoPago, buscarPagamentoMP, pagamentoMPConfirma, verificarPagamentoMercadoPago, marcarPagoMercadoPago, testarConexaoMercadoPago, originFromReq };
+module.exports = { kv, DEFAULT_CONFIG, DEFAULT_SCHEDULE, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, cuiabaTodayStr, cuiabaNowStr, normalizarHorarios, normalizarSchedule, normalizarExcecoes, validarSchedule, validarExcecao, horariosDoDia, textoHorarios, textoDiasFechados, normalizarCodigoCupom, normalizarCupons, validarCupomInput, percentualCupomPara, usosDoCupom, cuponsComUsos, salvarCupons, avaliarCupom, validarCupomParaReserva, consumirUsoCupom, devolverUsoCupom, calcularValores, cuiabaDataExtenso, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking, PAGAMENTO_LABEL, valorRecebido, statusPagamento, dashboardData, infiniteTagLimpa, infiniteConfigurado, criarLinkInfinitePay, testarConexaoInfinitePay, verificarPagamentoInfinitePay, marcarPagoInfinitePay, mpConfigurado, criarPixMercadoPago, buscarPagamentoMP, pagamentoMPConfirma, verificarPagamentoMercadoPago, marcarPagoMercadoPago, testarConexaoMercadoPago, originFromReq };
