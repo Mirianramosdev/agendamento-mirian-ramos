@@ -11,6 +11,10 @@
 //           pessoais na resposta; se ainda não confirmou e vierem os
 //           códigos da InfinitePay, confere direto com ela)
 // POST ?action=book           -> cria a reserva COM BLOQUEIO ATÔMICO DO HORÁRIO
+// POST ?action=validate-coupon -> confere um cupom de desconto digitado
+//        pela cliente (código exato, sem revelar os outros cupons);
+//        devolve o % e os valores, ou a explicação de por que não vale.
+//        A reserva (book) confere de novo e recalcula tudo no servidor.
 // POST ?action=pix-novo-codigo -> QR Code Pix expirou: gera outro p/ a mesma reserva
 // Pix dentro do site (Mercado Pago): com o access token cadastrado na
 // admin, a resposta do book traz pixQr (QR Code + copia e cola) e a
@@ -94,7 +98,30 @@ module.exports = async (req, res) => {
         } catch (e) {}
       }
       // Resposta enxuta, sem nome/telefone/nascimento da cliente.
-      return L.send(res, 200, { ok: true, pago: !!booking.pago, pagamento: booking.pagamento, servico: booking.servico, data: booking.data, hora: booking.hora, preco: booking.preco, valorAgora: booking.valorAgora, whatsapp: cfg.whatsapp });
+      return L.send(res, 200, { ok: true, pago: !!booking.pago, pagamento: booking.pagamento, servico: booking.servico, data: booking.data, hora: booking.hora, preco: booking.preco, valorOriginal: booking.valorOriginal || booking.preco, descontoCupom: booking.descontoCupom || 0, cupomCodigo: booking.cupomCodigo || '', cupomPercentual: booking.cupomPercentual || 0, valorAgora: booking.valorAgora, whatsapp: cfg.whatsapp });
+    }
+
+    // Cupom de desconto: a cliente digita o código que a Mirian divulgou
+    // (ex.: no Instagram) e toca em Aplicar. Aqui só conferimos ESTE
+    // código — a lista de cupons nunca sai do servidor. Se valer,
+    // devolve o % e, com o procedimento escolhido, os valores já com o
+    // desconto para a tela mostrar. Nada é consumido nesta conferência:
+    // o uso só conta quando a reserva é criada de verdade (book).
+    if (req.method === 'POST' && action === 'validate-coupon') {
+      const b = L.readBody(req);
+      const codigo = L.normalizarCodigoCupom(b.codigo);
+      if (!codigo) return L.send(res, 200, { ok: true, valido: false, error: 'Digite o código do cupom.' });
+      const v = await L.validarCupomParaReserva(cfg, codigo, String(b.data || ''));
+      if (!v.ok) return L.send(res, 200, { ok: true, valido: false, codigo, error: v.error });
+      const resposta = { ok: true, valido: true, codigo: v.cupom.codigo, descontoPercentual: v.cupom.descontoPercentual, descricao: v.cupom.descricao || '' };
+      const svc = b.servicoId ? await L.getService(String(b.servicoId)) : null;
+      if (svc && svc.ativo) {
+        const valores = L.calcularValores(svc.preco, v.cupom.descontoPercentual, 'pagar_no_dia');
+        resposta.valorOriginal = valores.valorOriginal;
+        resposta.descontoCupom = valores.descontoCupom;
+        resposta.valorComCupom = valores.preco;
+      }
+      return L.send(res, 200, resposta);
     }
 
     if (req.method === 'POST' && action === 'book') {
@@ -131,10 +158,23 @@ module.exports = async (req, res) => {
       if (data === L.cuiabaTodayStr() && hora <= L.cuiabaNowStr())
         return L.send(res, 400, { ok: false, error: 'Esse horário de hoje já passou. Escolha outro horário.' });
 
+      // Cupom de desconto (opcional): conferido de novo aqui, no
+      // servidor — código ativo, dia do agendamento dentro do período
+      // e limite de usos. Cupom inválido recusa a reserva com
+      // explicação: nunca cobra o valor cheio de quem digitou um
+      // código esperando o desconto.
+      const vCupom = await L.validarCupomParaReserva(cfg, b.cupomCodigo, data);
+      if (!vCupom.ok) return L.send(res, 400, { ok: false, error: vCupom.error });
+      const cupom = vCupom.cupom;
+
       // Preço SEMPRE do servidor — nunca do que veio do navegador.
-      const preco = L.money(svc.preco);
-      // Cartão: preço cheio, SEM o desconto de 5% do Pix (o desconto é só do Pix).
-      const valorAgora = b.pagamento === 'pix_sinal' ? L.money(preco * 0.5) : b.pagamento === 'pix_integral' ? L.money(preco * 0.95) : b.pagamento === 'cartao_integral' ? preco : 0;
+      // Primeiro o cupom sobre o preço do procedimento; depois as
+      // regras de sempre sobre o valor com cupom: sinal 50%, Pix
+      // integral mais 5% de desconto, cartão o valor com cupom (sem os
+      // 5% do Pix), pagar no dia o valor com cupom.
+      const valores = L.calcularValores(svc.preco, cupom ? cupom.descontoPercentual : 0, b.pagamento);
+      const preco = valores.preco;
+      const valorAgora = valores.valorAgora;
       const id = L.uid();
 
       // BLOQUEIO ATÔMICO: só uma reserva consegue gravar a chave do horário.
@@ -142,7 +182,17 @@ module.exports = async (req, res) => {
       const claimed = await L.kv.set('slot:' + data + '|' + hora, id, { nx: true });
       if (!claimed) return L.send(res, 409, { ok: false, error: 'Esse horário acabou de ser reservado por outra cliente. Escolha outro horário.' });
 
-      const booking = { id, data, hora, servicoId: svc.id, servico: svc.nome, preco, nome, whatsapp: whats, nascimento: nasc, pagamento: b.pagamento, valorAgora, status: 'confirmado', pago: false, eventId: '', cancelado: false, criadoEm: new Date().toISOString() };
+      // Consome um uso do cupom (atômico): se o limite acabou de ser
+      // atingido por outra cliente, libera o horário e recusa.
+      if (cupom) {
+        const uso = await L.consumirUsoCupom(cupom);
+        if (!uso.ok) {
+          await L.kv.del('slot:' + data + '|' + hora);
+          return L.send(res, 400, { ok: false, error: uso.error });
+        }
+      }
+
+      const booking = { id, data, hora, servicoId: svc.id, servico: svc.nome, preco, valorOriginal: valores.valorOriginal, descontoCupom: valores.descontoCupom, cupomId: cupom ? cupom.id : '', cupomCodigo: cupom ? cupom.codigo : '', cupomPercentual: cupom ? cupom.descontoPercentual : 0, nome, whatsapp: whats, nascimento: nasc, pagamento: b.pagamento, valorAgora, status: 'confirmado', pago: false, eventId: '', cancelado: false, criadoEm: new Date().toISOString() };
       await L.saveBooking(booking);
       let calendarOk = false;
       try { const evId = await L.createCalendarEvent(cfg, booking); if (evId) { booking.eventId = evId; await L.saveBooking(booking); calendarOk = true; } } catch (e) { calendarOk = false; }
@@ -176,7 +226,7 @@ module.exports = async (req, res) => {
           if (paymentUrl) { booking.paymentLink = paymentUrl; await L.saveBooking(booking); }
         } catch (e) { paymentUrl = ''; }
       }
-      return L.send(res, 200, { ok: true, bookingId: id, servico: svc.nome, preco, valorAgora, pagamento: b.pagamento, pixKey: cfg.pixKey || '', paymentUrl, pixQr, calendarOk, whatsapp: cfg.whatsapp });
+      return L.send(res, 200, { ok: true, bookingId: id, servico: svc.nome, preco, valorOriginal: valores.valorOriginal, descontoCupom: valores.descontoCupom, cupomCodigo: booking.cupomCodigo, cupomPercentual: booking.cupomPercentual, valorAgora, pagamento: b.pagamento, pixKey: cfg.pixKey || '', paymentUrl, pixQr, calendarOk, whatsapp: cfg.whatsapp });
     }
 
     // QR Code expirou sem pagamento: gera um código novo para a MESMA

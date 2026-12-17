@@ -3,7 +3,8 @@
 // POST { action, token?, ... }
 // Ações: status, create-password, login, logout, dashboard, bookings,
 // blocked-dates, block-date, unblock-date, get-schedule, set-schedule,
-// set-schedule-exception, delete-schedule-exception, mark-paid,
+// set-schedule-exception, delete-schedule-exception, coupons, coupon-save,
+// coupon-delete, mark-paid,
 // cancel-booking, delete-booking, delete-client, retry-calendar, admin-book,
 // clients, report, finance, add-expense, expenses, stock, stock-save, stock-delete,
 // services, service-save, get-config, set-config, set-infinitepay,
@@ -19,8 +20,11 @@ async function clients_() {
   const map = {};
   for (const b of bookings) {
     const key = L.normName(b.nome) + '|' + b.nascimento + '|' + L.normPhone(b.whatsapp);
-    const c = map[key] || { nome: b.nome, whatsapp: b.whatsapp, nascimento: b.nascimento, total: 0, manutencoes: 0, ultima: '', ultimoServico: '', proxima: '', proximoServico: '' };
+    const c = map[key] || { nome: b.nome, whatsapp: b.whatsapp, nascimento: b.nascimento, total: 0, manutencoes: 0, ultima: '', ultimoServico: '', proxima: '', proximoServico: '', ultimoCupom: '', ultimoCupomData: '' };
     c.total++;
+    // Último cupom que ela usou: a Mirian sabe de qual promoção a
+    // cliente veio (ex.: o cupom divulgado no Instagram).
+    if (b.cupomCodigo && b.data >= c.ultimoCupomData) { c.ultimoCupom = b.cupomCodigo; c.ultimoCupomData = b.data; }
     const svc = await L.getService(b.servicoId);
     if (svc && svc.ehManutencao) c.manutencoes++;
     // "Último" só conta o que já aconteceu; o que ainda vai acontecer é
@@ -59,16 +63,19 @@ async function finance_(month) {
   const n = bookings.length || 1;
   const timePct = Number(cfg.timePercent || 15);
   const porReserva = bookings.map((b) => {
+    // Bruto = valor da reserva já com o desconto do cupom (é o que a
+    // cliente paga pelo procedimento); o desconto dado aparece à parte.
     const bruto = L.money(b.preco);
     const material = L.money(pool.material / n), mimo = L.money(pool.mimo / n), util = L.money(pool.utilidades / n);
     const tempo = L.money(bruto * timePct / 100);
     const liquido = L.money(bruto - material - mimo - util - tempo);
-    return { id: b.id, data: b.data, cliente: b.nome, servico: b.servico, bruto, material, mimo, utilidades: util, tempo, liquido,
+    return { id: b.id, data: b.data, cliente: b.nome, servico: b.servico, bruto, valorOriginal: L.money(b.valorOriginal || b.preco), descontoCupom: L.money(b.descontoCupom || 0), cupomCodigo: b.cupomCodigo || '', cupomPercentual: b.cupomPercentual || 0, material, mimo, utilidades: util, tempo, liquido,
       precisaReajuste: liquido <= 0, reajusteReais: liquido <= 0 ? L.money(Math.abs(liquido) + 1) : 0,
       reajustePct: liquido <= 0 && bruto > 0 ? L.money((Math.abs(liquido) + 1) / bruto * 100) : 0 };
   });
   return { ok: true, month: month_, atendimentos: bookings.length, pools: pool, totalDespesas: L.money(totalDespesas),
     totalBruto: L.money(porReserva.reduce((s, r) => s + r.bruto, 0)), totalLiquido: L.money(porReserva.reduce((s, r) => s + r.liquido, 0)),
+    totalDescontoCupom: L.money(porReserva.reduce((s, r) => s + r.descontoCupom, 0)),
     timePercent: timePct, porReserva };
 }
 
@@ -125,16 +132,33 @@ module.exports = async (req, res) => {
       if (data === L.cuiabaTodayStr() && hora <= L.cuiabaNowStr())
         return L.send(res, 400, { ok: false, error: 'Esse horário de hoje já passou. Escolha outro horário.' });
 
+      // Cupom de desconto (opcional, se a cliente falou o código para a
+      // Mirian): mesma conferência da página pública, no servidor.
+      const vCupom = await L.validarCupomParaReserva(cfg, body.cupomCodigo, data);
+      if (!vCupom.ok) return L.send(res, 400, { ok: false, error: vCupom.error });
+      const cupom = vCupom.cupom;
+
       // Preço SEMPRE do servidor — nunca do que veio do navegador.
-      const preco = L.money(svc.preco);
-      const valorAgora = body.pagamento === 'pix_sinal' ? L.money(preco * 0.5) : body.pagamento === 'pix_integral' ? L.money(preco * 0.95) : body.pagamento === 'cartao_integral' ? preco : 0;
+      // Cupom primeiro; depois sinal 50% / Pix integral com mais 5% /
+      // cartão e pagar no dia pelo valor com cupom.
+      const valores = L.calcularValores(svc.preco, cupom ? cupom.descontoPercentual : 0, body.pagamento);
+      const preco = valores.preco;
+      const valorAgora = valores.valorAgora;
       const id = L.uid();
 
       // BLOQUEIO ATÔMICO: só uma reserva consegue gravar a chave do horário.
       const claimed = await L.kv.set('slot:' + data + '|' + hora, id, { nx: true });
       if (!claimed) return L.send(res, 409, { ok: false, error: 'Esse horário já está reservado. Escolha outro horário.' });
 
-      const booking = { id, data, hora, servicoId: svc.id, servico: svc.nome, preco, nome, whatsapp: whats, nascimento: nasc, pagamento: body.pagamento, valorAgora, status: 'confirmado', pago: !!body.pago, eventId: '', cancelado: false, origem: 'admin', criadoEm: new Date().toISOString() };
+      if (cupom) {
+        const uso = await L.consumirUsoCupom(cupom);
+        if (!uso.ok) {
+          await L.kv.del('slot:' + data + '|' + hora);
+          return L.send(res, 400, { ok: false, error: uso.error });
+        }
+      }
+
+      const booking = { id, data, hora, servicoId: svc.id, servico: svc.nome, preco, valorOriginal: valores.valorOriginal, descontoCupom: valores.descontoCupom, cupomId: cupom ? cupom.id : '', cupomCodigo: cupom ? cupom.codigo : '', cupomPercentual: cupom ? cupom.descontoPercentual : 0, nome, whatsapp: whats, nascimento: nasc, pagamento: body.pagamento, valorAgora, status: 'confirmado', pago: !!body.pago, eventId: '', cancelado: false, origem: 'admin', criadoEm: new Date().toISOString() };
       await L.saveBooking(booking);
       let calendarOk = false;
       try { const evId = await L.createCalendarEvent(cfg, booking); if (evId) { booking.eventId = evId; await L.saveBooking(booking); calendarOk = true; } } catch (e) { calendarOk = false; }
@@ -142,7 +166,7 @@ module.exports = async (req, res) => {
       // 2,5 s: se falhar ou demorar, a reserva já está salva — o agendamento
       // nunca falha por causa da notificação.
       try { await Promise.race([L.notifyBooking(booking), new Promise((r) => setTimeout(r, 2500))]); } catch (e) {}
-      return L.send(res, 200, { ok: true, bookingId: id, servico: svc.nome, preco, valorAgora, pagamento: body.pagamento, calendarOk });
+      return L.send(res, 200, { ok: true, bookingId: id, servico: svc.nome, preco, valorOriginal: valores.valorOriginal, descontoCupom: valores.descontoCupom, cupomCodigo: booking.cupomCodigo, cupomPercentual: booking.cupomPercentual, valorAgora, pagamento: body.pagamento, calendarOk });
     }
     // Dias bloqueados: só a Mirian (com senha) vê e muda esta lista.
     // A API pública nunca devolve nada além das datas bloqueadas em si.
@@ -182,12 +206,42 @@ module.exports = async (req, res) => {
       await L.setConfig('scheduleExceptions', JSON.stringify(excecoes));
       return L.send(res, 200, { ok: true, scheduleExceptions: excecoes });
     }
+    // Cupons de desconto (aba "Cupons"): só a Mirian, com senha, vê e
+    // muda a lista. A página pública nunca recebe a lista — só confere
+    // o código que a cliente digitou.
+    if (action === 'coupons') {
+      return L.send(res, 200, { ok: true, coupons: await L.cuponsComUsos(cfg.coupons) });
+    }
+    if (action === 'coupon-save') {
+      const editandoId = body.id ? String(body.id) : '';
+      const existentes = cfg.coupons || [];
+      if (editandoId && !existentes.find((c) => c.id === editandoId))
+        return L.send(res, 404, { ok: false, error: 'Cupom não encontrado.' });
+      const v = L.validarCupomInput(body, existentes, editandoId);
+      if (!v.ok) return L.send(res, 400, { ok: false, error: v.error });
+      let lista;
+      if (editandoId) lista = existentes.map((c) => (c.id === editandoId ? { ...v.cupom, id: editandoId } : c));
+      else lista = [...existentes, { ...v.cupom, id: L.uid() }];
+      await L.salvarCupons(lista);
+      return L.send(res, 200, { ok: true, coupons: await L.cuponsComUsos(lista) });
+    }
+    if (action === 'coupon-delete') {
+      const idCupom = String(body.id || '');
+      const lista = (cfg.coupons || []).filter((c) => c.id !== idCupom);
+      if (lista.length === (cfg.coupons || []).length)
+        return L.send(res, 404, { ok: false, error: 'Cupom não encontrado.' });
+      await L.salvarCupons(lista);
+      return L.send(res, 200, { ok: true, coupons: await L.cuponsComUsos(lista) });
+    }
     if (action === 'mark-paid') {
       const b = await L.getBooking(body.bookingId); if (!b) return L.send(res, 404, { ok: false, error: 'Reserva não encontrada.' });
       b.pago = !!body.pago; await L.saveBooking(b); return L.send(res, 200, { ok: true });
     }
     if (action === 'cancel-booking') {
       const b = await L.getBooking(body.bookingId); if (!b) return L.send(res, 404, { ok: false, error: 'Reserva não encontrada.' });
+      // Cancelar devolve o uso do cupom: a vaga volta a valer para
+      // outra cliente (sem devolver duas vezes se cancelar de novo).
+      await L.devolverUsoCupom(b);
       b.cancelado = true; b.status = 'cancelado'; await L.saveBooking(b);
       await L.kv.del('slot:' + b.data + '|' + b.hora); // libera o horário na hora
       // O evento do Google Agenda, se existir, é apagado na próxima sincronização manual;
@@ -198,6 +252,7 @@ module.exports = async (req, res) => {
     // (Cancelar mantém o registro; apagar remove os dados pessoais.)
     if (action === 'delete-booking') {
       const b = await L.getBooking(body.bookingId); if (!b) return L.send(res, 404, { ok: false, error: 'Reserva não encontrada.' });
+      await L.devolverUsoCupom(b); // apagar também devolve o uso do cupom
       await L.kv.del('booking:' + b.id); await L.kv.srem('bookings:ids', b.id);
       await L.kv.del('slot:' + b.data + '|' + b.hora);
       return L.send(res, 200, { ok: true });
@@ -210,6 +265,7 @@ module.exports = async (req, res) => {
       let apagados = 0;
       for (const b of list) {
         if (L.normName(b.nome) + '|' + b.nascimento + '|' + L.normPhone(b.whatsapp) === key) {
+          await L.devolverUsoCupom(b);
           await L.kv.del('booking:' + b.id); await L.kv.srem('bookings:ids', b.id);
           await L.kv.del('slot:' + b.data + '|' + b.hora); apagados++;
         }
@@ -271,7 +327,7 @@ module.exports = async (req, res) => {
       // A chave de API da InfinitePay e o access token do Mercado Pago
       // NUNCA voltam para o navegador, nem para a própria Mirian: a
       // tela só sabe se existe um salvo (••••).
-      const { infiniteApiKey, mpAccessToken, ...configSegura } = cfg;
+      const { infiniteApiKey, mpAccessToken, coupons, ...configSegura } = cfg;
       return L.send(res, 200, { ok: true, config: { ...configSegura, infiniteApiKeySalva: !!String(infiniteApiKey || '').trim(), infiniteApiKeyMascarada: infiniteApiKey ? '••••••••' : '', mpAccessTokenSalvo: !!String(mpAccessToken || '').trim(), mpAccessTokenMascarado: mpAccessToken ? '••••••••' : '', pixQrAtivo: L.mpConfigurado(cfg) } });
     }
     if (action === 'set-config') {

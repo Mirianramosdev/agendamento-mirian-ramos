@@ -60,6 +60,12 @@ const DEFAULT_CONFIG = {
   // dela, que muda toda semana, com o dia inteiro aberto).
   schedule: JSON.stringify(DEFAULT_SCHEDULE),
   scheduleExceptions: '{}',
+  // Cupons de desconto (JSON): lista que a Mirian cadastra na aba
+  // "Cupons" da área dela (ex.: NATAL10 com 10% para agendamentos de
+  // 24 e 25/12, divulgado no Instagram). O contador de usos de cada
+  // cupom fica numa chave própria do KV (coupon:uses:<id>) para o
+  // incremento ser atômico e o limite de usos nunca passar.
+  coupons: '[]',
 };
 
 const SERVICES_SEED = [
@@ -231,18 +237,168 @@ function textoDiasFechados(schedule) {
   return juntarLista(fechados.map((d) => longo[d])) + (fechados.length === 1 ? ' fechado' : ' fechados');
 }
 
+// ---- Cupons de desconto (aba "Cupons" da área da Mirian) ----
+// Ela cadastra o cupom (ex.: NATAL10, 10%, só para agendamentos de
+// 24 e 25/12) e divulga no Instagram; a cliente digita o código no
+// agendamento e o desconto entra sozinho. Quem decide é o servidor:
+// a página pública só pergunta se o código vale (sem ver a lista de
+// cupons) e a reserva recalcula todos os valores aqui.
+// Ordem dos descontos: primeiro o cupom sobre o preço do procedimento;
+// depois as regras de sempre sobre o valor já com cupom (Pix integral
+// ganha mais 5%, sinal é 50%, cartão é o valor com cupom, pagar no dia
+// é o valor com cupom). Na reserva, `preco` é o valor FINAL com cupom
+// (é ele que Pix/cartão/finanças/dashboard usam) e ficam guardados
+// também valorOriginal, descontoCupom, cupomCodigo e cupomPercentual,
+// para a Mirian saber que a cliente veio daquela promoção.
+function normalizarCodigoCupom(codigo) {
+  return String(codigo || '').trim().toUpperCase().replace(/\s+/g, '');
+}
+function normalizarCupons(bruto) {
+  const salvo = parseJsonSeguro(bruto, []);
+  if (!Array.isArray(salvo)) return [];
+  const out = [];
+  for (const c of salvo) {
+    if (!c || typeof c !== 'object') continue;
+    const codigo = normalizarCodigoCupom(c.codigo);
+    const pct = Number(c.descontoPercentual);
+    if (!codigo || !(pct > 0)) continue;
+    out.push({
+      id: String(c.id || codigo),
+      codigo,
+      descontoPercentual: pct,
+      ativo: c.ativo !== false && c.ativo !== 'false',
+      validadeInicio: DATA_RE.test(String(c.validadeInicio || '')) ? String(c.validadeInicio) : '',
+      validadeFim: DATA_RE.test(String(c.validadeFim || '')) ? String(c.validadeFim) : '',
+      limiteUsos: Number(c.limiteUsos) > 0 ? Math.floor(Number(c.limiteUsos)) : null,
+      descricao: String(c.descricao || '').slice(0, 120),
+    });
+  }
+  return out;
+}
+// Validação do que ela salva na aba: código repetido, desconto fora de
+// 1–90% ou período torto são recusados com explicação, nunca salvos.
+function validarCupomInput(body, existentes, editandoId) {
+  const codigo = normalizarCodigoCupom(body && body.codigo);
+  if (!/^[A-Z0-9][A-Z0-9_-]{1,29}$/.test(codigo))
+    return { ok: false, error: 'Código inválido: use letras e números, sem espaços, por exemplo NATAL10.' };
+  const pct = Number(body && body.descontoPercentual);
+  if (!(pct >= 1 && pct <= 90))
+    return { ok: false, error: 'Desconto inválido: coloque um número de 1 a 90 (por exemplo, 10 para 10%).' };
+  const inicio = String((body && body.validadeInicio) || '').trim();
+  const fim = String((body && body.validadeFim) || '').trim();
+  if (inicio && !DATA_RE.test(inicio)) return { ok: false, error: 'Data inicial inválida.' };
+  if (fim && !DATA_RE.test(fim)) return { ok: false, error: 'Data final inválida.' };
+  if (inicio && fim && fim < inicio)
+    return { ok: false, error: 'O período está invertido: a data final precisa ser depois da data inicial.' };
+  let limite = null;
+  const limiteBruto = body && body.limiteUsos;
+  if (limiteBruto !== undefined && limiteBruto !== null && String(limiteBruto).trim() !== '' && Number(limiteBruto) !== 0) {
+    if (!(Number(limiteBruto) > 0) || Math.floor(Number(limiteBruto)) !== Number(limiteBruto))
+      return { ok: false, error: 'Limite de usos inválido: coloque um número inteiro (por exemplo, 20) ou deixe vazio para ilimitado.' };
+    limite = Number(limiteBruto);
+  }
+  const repetido = (existentes || []).find((c) => c.codigo === codigo && c.id !== editandoId);
+  if (repetido)
+    return { ok: false, error: 'Já existe um cupom com o código ' + codigo + '. Use outro código ou edite o cupom que já existe.' };
+  return {
+    ok: true,
+    cupom: {
+      codigo,
+      descontoPercentual: Math.round(pct * 100) / 100,
+      ativo: !(body && (body.ativo === false || body.ativo === 'false')),
+      validadeInicio: inicio,
+      validadeFim: fim,
+      limiteUsos: limite,
+      descricao: String((body && body.descricao) || '').trim().slice(0, 120),
+    },
+  };
+}
+const chaveUsosCupom = (cupom) => 'coupon:uses:' + cupom.id;
+async function usosDoCupom(cupom) { return Number(await kv.get(chaveUsosCupom(cupom))) || 0; }
+async function cuponsComUsos(cupons) {
+  const out = [];
+  for (const c of cupons || []) out.push({ ...c, usos: await usosDoCupom(c) });
+  return out;
+}
+async function salvarCupons(cupons) { await setConfig('coupons', JSON.stringify(cupons)); }
+const fmtDataBRcupom = (iso) => String(iso || '').split('-').reverse().join('/');
+// O cupom vale para um agendamento neste dia? (ativo, dia do
+// atendimento dentro do período e limite de usos ainda não atingido).
+// As mensagens são para a cliente ler, simples e sem revelar os
+// outros cupons que a Mirian cadastrou.
+function avaliarCupom(cupom, data, usos) {
+  if (!cupom || !cupom.ativo)
+    return { ok: false, error: 'Cupom não encontrado ou não está ativo. Confira o código e tente de novo, ou apague o campo para agendar sem cupom.' };
+  if (cupom.validadeInicio || cupom.validadeFim) {
+    if (!DATA_RE.test(String(data || '')))
+      return { ok: false, error: 'Escolha o dia do agendamento primeiro: este cupom vale só para dias específicos.' };
+    if (cupom.validadeInicio && String(data) < cupom.validadeInicio)
+      return { ok: false, error: 'Este cupom vale para agendamentos a partir de ' + fmtDataBRcupom(cupom.validadeInicio) + '. Escolha um dia desse período ou apague o código.' };
+    if (cupom.validadeFim && String(data) > cupom.validadeFim)
+      return { ok: false, error: 'Este cupom vale para agendamentos até ' + fmtDataBRcupom(cupom.validadeFim) + ' e não vale para o dia escolhido. Escolha outro dia ou apague o código.' };
+  }
+  if (cupom.limiteUsos && Number(usos || 0) >= cupom.limiteUsos)
+    return { ok: false, error: 'Este cupom já atingiu o limite de usos. Apague o código para agendar sem cupom.' };
+  return { ok: true };
+}
+// Procura o cupom pelo código digitado (maiúsculas/minúsculas tanto
+// faz) e confere se ele vale para o dia do agendamento.
+async function validarCupomParaReserva(cfg, codigoBruto, data) {
+  const codigo = normalizarCodigoCupom(codigoBruto);
+  if (!codigo) return { ok: true, cupom: null };
+  const cupom = (cfg.coupons || []).find((c) => c.codigo === codigo) || null;
+  if (!cupom) return { ok: false, error: avaliarCupom(null, data, 0).error };
+  const v = avaliarCupom(cupom, data, await usosDoCupom(cupom));
+  return v.ok ? { ok: true, cupom } : { ok: false, error: v.error };
+}
+// Consome um uso do cupom de forma atômica (INCR do Redis): se duas
+// clientes usarem a última vaga ao mesmo tempo, só uma passa — a outra
+// devolve o incremento e a reserva é recusada com explicação.
+async function consumirUsoCupom(cupom) {
+  if (!cupom) return { ok: true };
+  const usos = Number(await kv.incr(chaveUsosCupom(cupom))) || 0;
+  if (cupom.limiteUsos && usos > cupom.limiteUsos) {
+    await kv.decr(chaveUsosCupom(cupom));
+    return { ok: false, error: 'Este cupom acabou de atingir o limite de usos. Apague o código para agendar sem cupom.' };
+  }
+  return { ok: true, usos };
+}
+// Cancelar/apagar a reserva devolve o uso do cupom (a vaga volta a
+// valer para outra cliente). O selo cupomUsoDevolvido na reserva
+// impede devolver duas vezes se cancelar de novo.
+async function devolverUsoCupom(booking) {
+  if (!booking || !booking.cupomId || booking.cupomUsoDevolvido) return;
+  booking.cupomUsoDevolvido = true;
+  const restantes = Number(await kv.decr('coupon:uses:' + booking.cupomId));
+  if (restantes < 0) await kv.incr('coupon:uses:' + booking.cupomId); // nunca abaixo de zero
+}
+// Valores da reserva a partir do preço do procedimento e do cupom.
+// preco (final, com cupom) é o que o resto do sistema usa; o desconto
+// do Pix integral (5%) e o sinal (50%) incidem sobre esse valor final.
+function calcularValores(precoOriginal, descontoPercentual, pagamento) {
+  const original = money(precoOriginal);
+  const pct = Number(descontoPercentual) || 0;
+  const preco = pct > 0 ? money(original * (1 - pct / 100)) : original;
+  const descontoCupom = money(original - preco);
+  const valorAgora = pagamento === 'pix_sinal' ? money(preco * 0.5)
+    : pagamento === 'pix_integral' ? money(preco * 0.95)
+    : pagamento === 'cartao_integral' ? preco : 0;
+  return { valorOriginal: original, preco, descontoCupom, valorAgora };
+}
+
 // ---- Config / serviços (com seed na primeira chamada) ----
 async function getConfig() {
   const cfg = await kv.hgetall('config');
   if (!cfg || !Object.keys(cfg).length) {
     await kv.hset('config', DEFAULT_CONFIG);
-    return { ...DEFAULT_CONFIG, schedule: normalizarSchedule(DEFAULT_CONFIG.schedule), scheduleExceptions: {} };
+    return { ...DEFAULT_CONFIG, schedule: normalizarSchedule(DEFAULT_CONFIG.schedule), scheduleExceptions: {}, coupons: [] };
   }
   const merged = { ...DEFAULT_CONFIG, ...cfg };
   // Dias e horários: devolve sempre objetos válidos (config antiga sem
   // esses campos = semana padrão de sempre, sem perder nada salvo).
   merged.schedule = normalizarSchedule(merged.schedule);
   merged.scheduleExceptions = normalizarExcecoes(merged.scheduleExceptions);
+  merged.coupons = normalizarCupons(merged.coupons);
   // Migração única (2026-12-08): a data guardada ainda era o padrão antigo
   // 25/01/2027, que a Mirian nunca confirmou — ela já atende em dezembro.
   // Se a data guardada for exatamente essa, usa a nova data padrão.
@@ -352,11 +508,12 @@ async function createCalendarEvent(cfg, booking) {
   const pag = booking.pagamento === 'pix_sinal' ? `Sinal 50% Pix (R$ ${booking.valorAgora.toFixed(2).replace('.', ',')} + R$ ${(booking.preco - booking.valorAgora).toFixed(2).replace('.', ',')} no dia)`
     : booking.pagamento === 'pix_integral' ? `Pix integral (R$ ${booking.valorAgora.toFixed(2).replace('.', ',')})`
     : booking.pagamento === 'cartao_integral' ? `Cartão de crédito (R$ ${booking.valorAgora.toFixed(2).replace('.', ',')})` : 'Pagar no dia';
+  const cupomTxt = booking.cupomCodigo ? `\nCupom: ${booking.cupomCodigo} (-${booking.cupomPercentual}%, desconto de R$ ${Number(booking.descontoCupom || 0).toFixed(2).replace('.', ',')} sobre R$ ${Number(booking.valorOriginal || booking.preco).toFixed(2).replace('.', ',')})` : '';
   const ev = await cal.events.insert({
     calendarId: cfg.calendarId || process.env.CALENDAR_ID || 'primary',
     requestBody: {
       summary: `${booking.servico} — ${booking.nome}`,
-      description: `Cliente: ${booking.nome}\nWhatsApp: ${booking.whatsapp}\nProcedimento: ${booking.servico}\nValor: R$ ${booking.preco.toFixed(2).replace('.', ',')}\nPagamento: ${pag}\nReserva: ${booking.id}`,
+      description: `Cliente: ${booking.nome}\nWhatsApp: ${booking.whatsapp}\nProcedimento: ${booking.servico}\nValor: R$ ${booking.preco.toFixed(2).replace('.', ',')}${cupomTxt}\nPagamento: ${pag}\nReserva: ${booking.id}`,
       location: cfg.address, start: { dateTime: startStr, timeZone: 'America/Cuiaba' }, end: { dateTime: endStr, timeZone: 'America/Cuiaba' },
     },
   });
@@ -407,7 +564,7 @@ async function notifyBooking(booking) {
   const data = String(booking.data || '').split('-').reverse().join('/');
   return sendPushToAll({
     title: 'Novo agendamento — Mirian Ramos',
-    body: `${booking.nome} — ${booking.servico} — ${data} às ${booking.hora} — ${PAGAMENTO_LABEL[booking.pagamento] || 'Pagamento a combinar'}`,
+    body: `${booking.nome} — ${booking.servico} — ${data} às ${booking.hora} — ${PAGAMENTO_LABEL[booking.pagamento] || 'Pagamento a combinar'}${booking.cupomCodigo ? ' — Cupom ' + booking.cupomCodigo + ' (-' + booking.cupomPercentual + '%)' : ''}`,
     data: { url: '/admin' },
   });
 }
@@ -463,7 +620,7 @@ async function dashboardData(agora) {
     faturamentoHoje: money(faturamentoHoje),
     faturamentoMes: money(faturamentoMes),
     ultimos6Meses: meses,
-    agendaHoje: doDia.map((b) => ({ id: b.id, hora: b.hora, nome: b.nome, servico: b.servico, pagamento: b.pagamento, statusPagamento: statusPagamento(b), pago: !!b.pago })),
+    agendaHoje: doDia.map((b) => ({ id: b.id, hora: b.hora, nome: b.nome, servico: b.servico, pagamento: b.pagamento, statusPagamento: statusPagamento(b), pago: !!b.pago, cupomCodigo: b.cupomCodigo || '', cupomPercentual: b.cupomPercentual || 0 })),
   };
 }
 
@@ -833,4 +990,4 @@ function originFromReq(req) {
   return host ? proto + '://' + host : 'https://agendamento-mirian-ramos.vercel.app';
 }
 
-module.exports = { kv, DEFAULT_CONFIG, DEFAULT_SCHEDULE, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, cuiabaTodayStr, cuiabaNowStr, normalizarHorarios, normalizarSchedule, normalizarExcecoes, validarSchedule, validarExcecao, horariosDoDia, textoHorarios, textoDiasFechados, cuiabaDataExtenso, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking, PAGAMENTO_LABEL, valorRecebido, statusPagamento, dashboardData, infiniteTagLimpa, infiniteConfigurado, criarLinkInfinitePay, testarConexaoInfinitePay, verificarPagamentoInfinitePay, marcarPagoInfinitePay, mpConfigurado, criarPixMercadoPago, buscarPagamentoMP, pagamentoMPConfirma, verificarPagamentoMercadoPago, marcarPagoMercadoPago, testarConexaoMercadoPago, originFromReq };
+module.exports = { kv, DEFAULT_CONFIG, DEFAULT_SCHEDULE, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, cuiabaTodayStr, cuiabaNowStr, normalizarHorarios, normalizarSchedule, normalizarExcecoes, validarSchedule, validarExcecao, horariosDoDia, textoHorarios, textoDiasFechados, normalizarCodigoCupom, normalizarCupons, validarCupomInput, usosDoCupom, cuponsComUsos, salvarCupons, avaliarCupom, validarCupomParaReserva, consumirUsoCupom, devolverUsoCupom, calcularValores, cuiabaDataExtenso, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking, PAGAMENTO_LABEL, valorRecebido, statusPagamento, dashboardData, infiniteTagLimpa, infiniteConfigurado, criarLinkInfinitePay, testarConexaoInfinitePay, verificarPagamentoInfinitePay, marcarPagoInfinitePay, mpConfigurado, criarPixMercadoPago, buscarPagamentoMP, pagamentoMPConfirma, verificarPagamentoMercadoPago, marcarPagoMercadoPago, testarConexaoMercadoPago, originFromReq };
