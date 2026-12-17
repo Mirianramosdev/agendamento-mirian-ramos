@@ -30,9 +30,20 @@
   <div id="erro" class="erro hidden"></div>
 
   <section class="step" aria-labelledby="h-servico">
-    <div class="step-head"><span class="step-num" aria-hidden="true">1</span><h2 id="h-servico">Escolha o procedimento</h2></div>
-    <p class="step-sub">Todos os atendimentos duram de 1h30 a 2h.</p>
-    <div id="servicos" class="servicos"></div>
+    <div class="step-head"><span class="step-num" aria-hidden="true">1</span><h2 id="h-servico">Escolha o procedimento ou o pacote mensal</h2></div>
+    <div class="modo-toggle" role="tablist" aria-label="Tipo de agendamento">
+      <button type="button" id="modo-avulso" class="modo-btn sel">Agendamento avulso</button>
+      <button type="button" id="modo-pacote" class="modo-btn">Pacotes mensais 💛</button>
+    </div>
+    <div id="bloco-avulso">
+      <p class="step-sub">Todos os atendimentos duram de 1h30 a 2h.</p>
+      <div id="servicos" class="servicos"></div>
+    </div>
+    <div id="bloco-pacotes" class="hidden">
+      <p class="step-sub">Agende <b>todas as sessões</b> na compra e pague adiantado no <b>Pix ou cartão de crédito</b>. 💛</p>
+      <div id="pacotes"></div>
+      <p class="hint" id="pacote-regras"></p>
+    </div>
   </section>
 
   <section class="step" aria-labelledby="h-dia">
@@ -47,6 +58,7 @@
     </div>
     <p class="chosen-note" id="dia-info">Escolha um dia no calendário. Dias riscados estão esgotados ou indisponíveis.</p>
     <p class="hint hidden" id="aviso-inicio"></p>
+    <div id="pacote-sessoes" class="hidden"></div>
     <div class="horas" id="horas"></div>
   </section>
 
@@ -57,7 +69,8 @@
       <div class="field"><label for="nome">Nome completo <span style="color:var(--gold)">*</span></label><input id="nome" autocomplete="name" placeholder="Seu nome e sobrenome"></div>
       <div class="field"><label for="whats">Telefone / WhatsApp <span style="color:var(--gold)">*</span></label><input id="whats" inputmode="tel" autocomplete="tel" placeholder="(65) 99999-9999"></div>
       <div class="field"><label for="nasc">Data de nascimento <span style="color:var(--gold)">*</span></label><input id="nasc" type="date" autocomplete="bday"><p class="hint">Informação pedida pela Mirian para reservar e confirmar o seu horário.</p></div>
-      <div class="field"><label for="cupom">Cupom de desconto <span class="hint">(se você tiver)</span></label>
+      <div id="pacote-credito" class="hidden"></div>
+      <div class="field" id="campo-cupom"><label for="cupom">Cupom de desconto <span class="hint">(se você tiver)</span></label>
         <div class="cupom-row"><input id="cupom" autocomplete="off" autocapitalize="characters" placeholder="Ex.: NATAL10"><button type="button" class="sec" id="aplicar-cupom">Aplicar</button></div>
         <p class="hint" id="cupom-msg">Viu um cupom no Instagram da Mirian? Digite o código e toque em Aplicar: o desconto entra sozinho nos valores.</p>
       </div>

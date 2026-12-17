@@ -504,7 +504,7 @@ async function init() {
     TOKEN = r.token; sessionStorage.setItem(TOKEN_KEY, TOKEN); enterApp();
   };
 }
-function enterApp() { $('login-card').classList.add('hidden'); $('app').classList.remove('hidden'); loadDashboard(); loadAgenda(); loadAgendaCal(); loadBloqueados(); loadClientes(); loadRelatorio('mes'); loadFinancas(); loadEstoque(); loadServicos(); loadConfig(); loadHorarios(); loadCupons(); setupNovoAgendamento(); setupNotificacoes(); wire(); wireHorarios(); wireCupons(); iniciarAtualizacaoAutomatica(); }
+function enterApp() { $('login-card').classList.add('hidden'); $('app').classList.remove('hidden'); loadDashboard(); loadAgenda(); loadAgendaCal(); loadBloqueados(); loadClientes(); loadRelatorio('mes'); loadFinancas(); loadEstoque(); loadServicos(); loadConfig(); loadHorarios(); loadCupons(); loadPacotes(); setupNovoAgendamento(); setupNotificacoes(); wire(); wireHorarios(); wireCupons(); wirePacotes(); iniciarAtualizacaoAutomatica(); }
 // O status "Pago" de quem pagou pelo checkout chega sozinho: o servidor
 // marca a reserva como paga quando a InfinitePay confirma (webhook), e
 // aqui a tela só busca os dados novos de tempos em tempos — a Mirian
@@ -652,7 +652,7 @@ async function setupNovoAgendamento() {
       msg.innerHTML = ''; msg.appendChild(err); return;
     }
     const data = $('novo-data').value, hora = $('novo-hora').value, mes = data.slice(0, 7);
-    const r = await admin('admin-book', { servicoId: $('novo-svc').value, data, hora, nome, whatsapp: whats, nascimento: $('novo-nasc').value, pagamento: $('novo-pag').value, pago: $('novo-pago').checked, cupomCodigo: $('novo-cupom') ? $('novo-cupom').value.trim() : '' });
+    const r = await admin('admin-book', { servicoId: $('novo-svc').value, data, hora, nome, whatsapp: whats, nascimento: $('novo-nasc').value, pagamento: $('novo-usar-pacote') && $('novo-usar-pacote').checked ? 'pacote_credito' : $('novo-pag').value, usarPacote: !!($('novo-usar-pacote') && $('novo-usar-pacote').checked), pago: $('novo-pago').checked, cupomCodigo: $('novo-usar-pacote') && $('novo-usar-pacote').checked ? '' : ($('novo-cupom') ? $('novo-cupom').value.trim() : '') });
     if (!r.ok) {
       const err = document.createElement('div'); err.className = 'erro';
       err.textContent = r.error || 'Não foi possível agendar.';
@@ -666,7 +666,7 @@ async function setupNovoAgendamento() {
     mostrarFormNovo(false);
     $('novo-data').value = ''; $('novo-hora').innerHTML = '';
     const ph = document.createElement('option'); ph.value = ''; ph.textContent = 'Escolha a data primeiro'; $('novo-hora').appendChild(ph);
-    $('novo-nome').value = ''; $('novo-whats').value = ''; $('novo-nasc').value = ''; $('novo-pago').checked = false; if ($('novo-cupom')) $('novo-cupom').value = '';
+    $('novo-nome').value = ''; $('novo-whats').value = ''; $('novo-nasc').value = ''; $('novo-pago').checked = false; if ($('novo-cupom')) $('novo-cupom').value = ''; if ($('novo-usar-pacote')) $('novo-usar-pacote').checked = false;
     // Mostra o mês do agendamento criado, para ela ver a reserva na lista.
     $('mes-agenda').value = mes;
     loadAgenda(); loadAgendaCal(); loadClientes();
@@ -708,6 +708,8 @@ function wire() {
     if (b.dataset.tab === 'clientes') loadClientes();
     if (b.dataset.tab === 'bloqueados') loadBloqueados();
     if (b.dataset.tab === 'horarios' && !AGENDA_CARREGADA) loadHorarios();
+    if (b.dataset.tab === 'pacotes') loadPacotes();
+    if (b.dataset.tab === 'cupons') loadCupons();
     $('aba-atual').textContent = b.textContent.trim();
     fecharMenu();
   });
@@ -923,7 +925,7 @@ const fmtWhatsBR = (w) => {
   if (x.length === 10) return '(' + x.slice(0, 2) + ') ' + x.slice(2, 6) + '-' + x.slice(6);
   return String(w || '');
 };
-const PAG_LABEL = { pix_sinal: 'Sinal 50%', pix_integral: 'Pix integral', cartao_integral: 'Cartão de crédito', pagar_no_dia: 'Pagar no dia' };
+const PAG_LABEL = { pix_sinal: 'Sinal 50%', pix_integral: 'Pix integral', cartao_integral: 'Cartão de crédito', pagar_no_dia: 'Pagar no dia', pacote_credito: 'Pacote mensal — já pago' };
 // Muda o mês da agenda (‹ ›) e recarrega a lista daquele mês.
 function mudarMesAgenda(delta) {
   const v = $('mes-agenda').value || monthNow();
@@ -937,6 +939,156 @@ function mudarMesAgenda(delta) {
 // Resumo do studio num relance: clientes, agendamentos de hoje,
 // faturamento recebido hoje e no mês, gráfico dos últimos 6 meses e a
 // agenda de hoje com o selo de pagamento de cada cliente.
+
+// Selo bem visível de pacote mensal: ela bate o olho e sabe que NÃO
+// cobra essa sessão de novo. Mostra pacote, sessão x de y e duração.
+function seloPacote(b) {
+  if (!b.pacoteId && !b.pacoteNome) return null;
+  const selo = document.createElement('span');
+  selo.className = 'badge ' + (b.pago ? 'verde' : 'verm') + ' badge-pacote';
+  const sessao = b.pacoteSessaoNumero ? ' · sessão ' + b.pacoteSessaoNumero + ' de ' + b.pacoteTotalVisitas : '';
+  selo.textContent = '💛 Pacote mensal — ' + (b.pago ? 'já pago' : 'aguardando pagamento') + sessao;
+  return selo;
+}
+function linhaPacote(b) {
+  if (!b.pacoteId && !b.pacoteNome) return '';
+  const duracao = b.duracaoMin > 120 ? ' · mão + pé, cerca de 3h30 a 4h' + (b.fim ? ' (até ' + b.fim + ')' : '') : '';
+  const total = b.pacoteValorTotal ? ' · valor total do pacote: ' + BRL(b.pacoteValorTotal) + ' (não cobrar nesta sessão)' : '';
+  return (b.pacoteNome || 'Pacote mensal') + (b.pacoteSessaoRotulo ? ' — ' + b.pacoteSessaoRotulo : '') + duracao + total;
+}
+let PACOTES_DEFS = [];
+async function loadPacotes() {
+  const r = await admin('packages', {});
+  if (!r.ok) return;
+  PACOTES_DEFS = r.definitions || [];
+  renderPacotesVendidos(r.packages || []);
+  renderPacotesDefs();
+  const sel = $('pacote-manual-def');
+  if (sel) {
+    const atual = sel.value;
+    sel.innerHTML = '';
+    PACOTES_DEFS.forEach((def) => {
+      const o = document.createElement('option');
+      o.value = def.id; o.textContent = def.nome + ' — ' + BRL(def.preco) + (def.ativo ? '' : ' (desativado)');
+      sel.appendChild(o);
+    });
+    if (atual) sel.value = atual;
+  }
+}
+function renderPacotesVendidos(pacotes) {
+  const box = $('lista-pacotes-vendidos'); if (!box) return;
+  box.innerHTML = '';
+  if (!pacotes.length) { box.innerHTML = '<p>Nenhum pacote vendido ainda.</p>'; return; }
+  const hoje = bloqHoje();
+  const statusTxt = { ativo: 'Ativo', aguardando_pagamento: 'Aguardando pagamento', esgotado: 'Sessões acabaram', expirado: 'Validade venceu', cancelado: 'Cancelado' };
+  pacotes.forEach((pacote) => {
+    const card = document.createElement('div');
+    card.className = 'agenda-card';
+    const head = document.createElement('div'); head.className = 'agenda-card-head';
+    const nome = document.createElement('span'); nome.className = 'agenda-card-name';
+    nome.textContent = pacote.nomeCliente;
+    const selos = document.createElement('span'); selos.className = 'agenda-card-badges';
+    const selo = document.createElement('span');
+    selo.className = 'badge ' + (pacote.pago && !pacote.cancelado ? 'verde' : 'verm') + ' badge-pacote';
+    selo.textContent = '💛 Pacote mensal — ' + (pacote.cancelado ? 'cancelado' : pacote.pago ? 'já pago' : 'aguardando pagamento');
+    selos.appendChild(selo);
+    head.append(nome, selos); card.appendChild(head);
+    const reservas = (pacote.reservas || []).slice().sort((a, b) => (a.data + a.hora).localeCompare(b.data + b.hora));
+    const proxima = reservas.find((x) => !x.cancelado && x.data >= hoje);
+    const linhas = document.createElement('div'); linhas.className = 'agenda-card-rows';
+    const addLinha = (rotulo, valor) => {
+      const row = document.createElement('div'); row.className = 'agenda-row';
+      const rot = document.createElement('span'); rot.className = 'agenda-row-label'; rot.textContent = rotulo;
+      const val = document.createElement('span'); val.className = 'agenda-row-value'; val.textContent = valor;
+      row.append(rot, val); linhas.appendChild(row);
+    };
+    addLinha('Pacote', pacote.nome + ' — ' + BRL(pacote.preco) + ' (de ' + BRL(pacote.precoDe) + ')');
+    addLinha('Situação', (statusTxt[pacote.status] || pacote.status) + ' · validade até ' + fmtDataBR(pacote.validadeFim));
+    addLinha('Próxima sessão', proxima ? (proxima.rotulo ? proxima.rotulo + ' — ' : '') + fmtDataBR(proxima.data) + ' às ' + proxima.hora + ' — ' + proxima.servico : 'Nenhuma sessão futura agendada');
+    addLinha('Sessões restantes', pacote.sessoes.map((x) => x.servicoNome + ': ' + x.restantes + ' de ' + x.quantidade).join(' · '));
+    card.appendChild(linhas);
+    if (reservas.length) {
+      const lista = document.createElement('div');
+      lista.innerHTML = '<b>Sessões agendadas:</b>';
+      reservas.forEach((x) => {
+        const div = document.createElement('div');
+        div.textContent = (x.cancelado ? '✕ cancelada — ' : x.data < hoje ? '✓ ' : '• ')
+          + (x.rotulo ? x.rotulo + ' — ' : '') + fmtDataBR(x.data) + ' às ' + x.hora + ' — ' + x.servico
+          + (x.tipo === 'compra' ? ' (compra do pacote)' : '');
+        lista.appendChild(div);
+      });
+      card.appendChild(lista);
+    }
+    const acoes = document.createElement('div'); acoes.className = 'agenda-card-actions';
+    const pagoBtn = document.createElement('button'); pagoBtn.className = 'sec';
+    pagoBtn.textContent = pacote.pago ? 'Marcar como não pago' : 'Marcar como pago';
+    pagoBtn.onclick = async () => { await admin('package-mark-paid', { id: pacote.id, pago: !pacote.pago }); loadPacotes(); loadAgenda(); loadDashboard(); };
+    acoes.appendChild(pagoBtn);
+    pacote.sessoes.forEach((sessao) => {
+      const ajustar = document.createElement('button'); ajustar.className = 'sec';
+      ajustar.textContent = 'Ajustar restantes: ' + sessao.servicoNome;
+      ajustar.onclick = async () => {
+        const resposta = prompt('Quantas sessões de "' + sessao.servicoNome + '" restam para ' + pacote.nomeCliente + '? (de 0 a ' + sessao.quantidade + ')', sessao.restantes);
+        if (resposta === null) return;
+        const r = await admin('package-adjust', { id: pacote.id, servicoId: sessao.servicoId, restantes: Number(resposta) });
+        if (!r.ok) alert(r.error || 'Não foi possível ajustar.');
+        loadPacotes();
+      };
+      acoes.appendChild(ajustar);
+    });
+    if (!pacote.cancelado) {
+      const cancelar = document.createElement('button'); cancelar.className = 'sec'; cancelar.textContent = 'Cancelar pacote';
+      cancelar.onclick = async () => {
+        if (!confirm('Cancelar o pacote de ' + pacote.nomeCliente + '? As sessões já agendadas continuam na agenda (cancele uma a uma se precisar), mas os créditos restantes param de valer.')) return;
+        await admin('package-cancel', { id: pacote.id }); loadPacotes();
+      };
+      acoes.appendChild(cancelar);
+    }
+    card.appendChild(acoes);
+    box.appendChild(card);
+  });
+}
+function renderPacotesDefs() {
+  const box = $('lista-pacotes-defs'); if (!box) return;
+  box.innerHTML = '';
+  PACOTES_DEFS.forEach((def) => {
+    const card = document.createElement('div'); card.className = 'agenda-card';
+    const titulo = document.createElement('b'); titulo.textContent = def.nome;
+    const conteudo = document.createElement('div'); conteudo.textContent = def.conteudo;
+    const linha = document.createElement('div');
+    linha.innerHTML = 'De <input type="number" min="1" step="0.01" style="width:110px"> por <input type="number" min="1" step="0.01" style="width:110px"> ';
+    const [inputDe, inputPor] = linha.querySelectorAll('input');
+    inputDe.value = def.precoDe; inputPor.value = def.preco;
+    const ativo = document.createElement('select');
+    ativo.innerHTML = '<option value="true">Ativo — à venda no site</option><option value="false">Desativado — fora do site</option>';
+    ativo.value = String(!!def.ativo);
+    const salvar = document.createElement('button'); salvar.className = 'sec'; salvar.textContent = 'Salvar';
+    const msg = document.createElement('span');
+    salvar.onclick = async () => {
+      const r = await admin('package-def-save', { id: def.id, precoDe: Number(inputDe.value), preco: Number(inputPor.value), ativo: ativo.value === 'true' });
+      msg.textContent = r.ok ? ' Salvo! 💛' : ' ' + (r.error || 'Erro ao salvar.');
+      if (r.ok) loadPacotes();
+    };
+    card.append(titulo, conteudo, linha, ativo, salvar, msg);
+    box.appendChild(card);
+  });
+}
+function wirePacotes() {
+  const btn = $('pacote-manual-salvar'); if (!btn) return;
+  btn.onclick = async () => {
+    const msg = $('pacote-manual-msg');
+    const r = await admin('package-create', {
+      pacoteDefId: $('pacote-manual-def').value, nome: $('pacote-manual-nome').value,
+      whatsapp: $('pacote-manual-whats').value, nascimento: $('pacote-manual-nasc').value,
+      validadeInicio: $('pacote-manual-inicio').value, pagamento: $('pacote-manual-pag').value,
+      pago: $('pacote-manual-pago').checked,
+    });
+    if (!r.ok) { msg.textContent = ' ' + (r.error || 'Não foi possível cadastrar.'); return; }
+    msg.textContent = ' Pacote cadastrado! 💛 Os créditos já valem para ela agendar.';
+    $('pacote-manual-nome').value = ''; $('pacote-manual-whats').value = ''; $('pacote-manual-nasc').value = '';
+    loadPacotes(); loadClientes();
+  };
+}
 async function loadDashboard() {
   const r = await admin('dashboard', {});
   if (!r.ok) return;
@@ -970,7 +1122,7 @@ async function loadDashboard() {
   const lista = $('dash-agenda-hoje');
   lista.innerHTML = '';
   if (!r.agendaHoje.length) { lista.innerHTML = '<p class="step-sub">Nenhum agendamento hoje. Aproveite o dia! 💛</p>'; return; }
-  const seloClasse = { Pago: 'verde', 'Sinal pago': 'dourado', 'Pagar no dia': 'oliva', Pendente: 'verm' };
+  const seloClasse = { Pago: 'verde', 'Sinal pago': 'dourado', 'Pagar no dia': 'oliva', Pendente: 'verm', 'Pacote mensal': 'verde' };
   r.agendaHoje.forEach((b) => {
     const card = document.createElement('div');
     card.className = 'ag-dia-card';
@@ -982,7 +1134,9 @@ async function loadDashboard() {
     card.appendChild(head);
     const info = document.createElement('div');
     info.className = 'ag-dia-info';
-    info.textContent = b.servico + ' ';
+    info.textContent = b.servico + (b.duracaoMin > 120 ? ' · mão + pé, 3h30 a 4h (até ' + (b.fim || '') + ')' : '') + ' ';
+    const seloDoPacote = seloPacote(b);
+    if (seloDoPacote) { info.appendChild(seloDoPacote); info.appendChild(document.createTextNode(' ')); }
     const selo = document.createElement('span');
     selo.className = 'badge ' + (seloClasse[b.statusPagamento] || 'oliva');
     selo.textContent = b.statusPagamento;
@@ -1030,6 +1184,8 @@ async function loadAgenda() {
     const seloPago = document.createElement('span');
     seloPago.className = 'badge ' + (b.pago ? 'verde' : 'verm');
     seloPago.textContent = b.pago ? 'Pago' : 'Não pago';
+    const seloDoPacote = seloPacote(b);
+    if (seloDoPacote) selos.appendChild(seloDoPacote);
     selos.appendChild(seloPago);
     if (b.cupomCodigo) {
       const seloCupom = document.createElement('span');
@@ -1062,10 +1218,13 @@ async function loadAgenda() {
       linhas.appendChild(row);
     };
     addLinha('Procedimento', b.servico);
+    if (b.pacoteId || b.pacoteNome) addLinha('Pacote mensal', linhaPacote(b));
     addLinha('Dia', fmtDataBR(b.data));
-    addLinha('Horário', b.hora);
+    addLinha('Horário', b.hora + (b.duracaoMin > 120 ? ' às ' + (b.fim || '') + ' (mão + pé, cerca de 3h30 a 4h)' : ''));
     const pagTxt = PAG_LABEL[b.pagamento] || 'Pagamento a combinar';
-    addLinha('Pagamento', b.pagamento === 'pagar_no_dia' ? pagTxt + ' — ' + BRL(b.preco) : pagTxt + ' — ' + BRL(b.valorAgora) + ' agora (total ' + BRL(b.preco) + ')');
+    addLinha('Pagamento', b.pagamento === 'pacote_credito' ? 'Pacote mensal — já pago (nada a cobrar nesta sessão)'
+      : b.pacoteTipo === 'compra' ? pagTxt + ' — ' + BRL(b.valorAgora) + ' pelo pacote inteiro (todas as sessões)'
+      : b.pagamento === 'pagar_no_dia' ? pagTxt + ' — ' + BRL(b.preco) : pagTxt + ' — ' + BRL(b.valorAgora) + ' agora (total ' + BRL(b.preco) + ')');
     if (b.cupomCodigo) addLinha('Cupom', b.cupomCodigo + ' (-' + b.cupomPercentual + '%): de ' + BRL(b.valorOriginal || b.preco) + ' por ' + BRL(b.preco) + ' (desconto de ' + BRL(b.descontoCupom || 0) + ')');
     addLinha('WhatsApp', fmtWhatsBR(b.whatsapp));
     if (b.nascimento) addLinha('Data de nascimento', fmtDataBR(b.nascimento));
@@ -1083,11 +1242,21 @@ async function loadAgenda() {
     pago.onclick = async () => { await admin('mark-paid', { bookingId: b.id, pago: !b.pago }); loadAgenda(); loadAgendaCal(); };
     const cal = document.createElement('button'); cal.className = 'sec'; cal.textContent = 'Criar evento na agenda';
     cal.onclick = async () => { const x = await admin('retry-calendar', { bookingId: b.id }); alert(x.ok ? 'Evento criado.' : 'Não foi possível criar o evento. Confira a configuração do Google Agenda.'); loadAgenda(); loadAgendaCal(); };
+    const remarcar = document.createElement('button'); remarcar.className = 'sec'; remarcar.textContent = 'Trocar dia/hora';
+    remarcar.onclick = async () => {
+      const novaData = prompt('Novo dia (AAAA-MM-DD):', b.data);
+      if (!novaData) return;
+      const novaHora = prompt('Novo horário (HH:MM):', b.hora);
+      if (!novaHora) return;
+      const r = await admin('reschedule-booking', { bookingId: b.id, data: novaData.trim(), hora: novaHora.trim() });
+      if (!r.ok) alert(r.error || 'Não foi possível trocar.');
+      loadAgenda(); loadAgendaCal(); loadPacotes();
+    };
     const canc = document.createElement('button'); canc.className = 'sec'; canc.textContent = 'Cancelar';
-    canc.onclick = async () => { if (confirm('Cancelar esta reserva e liberar o horário?')) { await admin('cancel-booking', { bookingId: b.id }); loadAgenda(); loadAgendaCal(); } };
+    canc.onclick = async () => { if (confirm(b.pacoteId ? 'Cancelar esta sessão e liberar o horário? O crédito volta para a cliente remarcar dentro da validade do pacote.' : 'Cancelar esta reserva e liberar o horário?')) { await admin('cancel-booking', { bookingId: b.id }); loadAgenda(); loadAgendaCal(); loadPacotes(); } };
     const apagar = document.createElement('button'); apagar.className = 'sec'; apagar.textContent = 'Apagar dados';
     apagar.onclick = async () => { if (confirm('Apagar esta reserva de verdade? Os dados da cliente somem do sistema e o horário é liberado.')) { await admin('delete-booking', { bookingId: b.id }); loadAgenda(); loadAgendaCal(); } };
-    acoes.append(pago, cal, canc, apagar);
+    acoes.append(pago, remarcar, cal, canc, apagar);
     card.appendChild(acoes);
     lista.appendChild(card);
   });
@@ -1154,7 +1323,9 @@ function renderAgendaCal() {
     card.appendChild(head);
     const info = document.createElement('div');
     info.className = 'ag-dia-info';
-    info.textContent = b.servico + ' — ' + (PAG_LABEL[b.pagamento] || 'Pagamento a combinar') + ' — ' + (b.pago ? 'Pago' : 'Não pago') + (b.cupomCodigo ? ' — Cupom ' + b.cupomCodigo + ' (-' + b.cupomPercentual + '%)' : '');
+    info.textContent = b.servico + (b.duracaoMin > 120 ? ' · mão + pé, 3h30 a 4h (até ' + (b.fim || '') + ')' : '') + ' — ' + (PAG_LABEL[b.pagamento] || 'Pagamento a combinar') + ' — ' + (b.pago ? 'Pago' : 'Não pago') + (b.cupomCodigo ? ' — Cupom ' + b.cupomCodigo + ' (-' + b.cupomPercentual + '%)' : '') + ' ';
+    const seloDoPacote = seloPacote(b);
+    if (seloDoPacote) info.appendChild(seloDoPacote);
     card.appendChild(info);
     lista.appendChild(card);
   });
@@ -1218,6 +1389,7 @@ async function loadClientes() {
       : c.proximoServico ? 'Próximo: ' + c.proximoServico + ' em ' + c.proximoEmDias + ' dia(s)' : '—';
     addLinha('Último procedimento', ultimoTxt);
     if (c.ultimoCupom) addLinha('Veio pelo cupom', c.ultimoCupom);
+    (c.pacotes || []).forEach((pacote) => addLinha('💛 Pacote mensal', pacote.nome + ' — ' + (pacote.pago ? 'já pago' : 'aguardando pagamento') + ' · restam ' + pacote.restantes + ' sessão(ões) · validade até ' + fmtDataBR(pacote.validadeFim)));
     addLinha('Fidelidade', c.manutencoes === 0 ? 'Ainda sem manutenções'
       : c.manutencoes + ' de 8 manutenções — faltam ' + c.manutencoesParaGratis + ' para ganhar 1 grátis' + (c.manutencoesGratis ? ' (' + c.manutencoesGratis + ' grátis já ganha(s))' : ''));
     div.appendChild(linhas);
@@ -1254,9 +1426,9 @@ async function loadRelatorio(per) {
 async function loadFinancas() {
   const month = $('mes-fin').value || monthNow(); $('mes-fin').value = month;
   const r = await admin('finance', { month }); if (!r.ok) return;
-  $('financas').innerHTML = `<p>Atendimentos: <b>${r.atendimentos}</b> &bull; Bruto: <b>${BRL(r.totalBruto)}</b> &bull; Líquido: <b>${BRL(r.totalLiquido)}</b> &bull; Despesas do mês: <b>${BRL(r.totalDespesas)}</b>${r.totalDescontoCupom ? ' &bull; Desconto de cupons: <b>' + BRL(r.totalDescontoCupom) + '</b>' : ''}</p>
+  $('financas').innerHTML = `<p>Atendimentos: <b>${r.atendimentos}</b> &bull; Bruto: <b>${BRL(r.totalBruto)}</b> &bull; Líquido: <b>${BRL(r.totalLiquido)}</b> &bull; Despesas do mês: <b>${BRL(r.totalDespesas)}</b>${r.totalDescontoCupom ? ' &bull; Desconto de cupons: <b>' + BRL(r.totalDescontoCupom) + '</b>' : ''}${r.totalDescontoPacote ? ' &bull; Economia dos pacotes: <b>' + BRL(r.totalDescontoPacote) + '</b>' : ''}</p>
   <p>Pools do mês — material ${BRL(r.pools.material)}, mimos ${BRL(r.pools.mimo)}, água/energia/internet ${BRL(r.pools.utilidades)} — divididos por ${r.atendimentos || 1} atendimento(s). Tempo dela: ${r.timePercent}%.</p>` +
-    r.porReserva.map((x) => `${x.data} — ${x.cliente} — ${x.servico}${x.cupomCodigo ? ' (cupom ' + x.cupomCodigo + ' -' + x.cupomPercentual + '%, desconto de ' + BRL(x.descontoCupom) + ')' : ''}: bruto ${BRL(x.bruto)}, material ${BRL(x.material)}, mimo ${BRL(x.mimo)}, água/energia/internet ${BRL(x.utilidades)}, tempo ${BRL(x.tempo)}, <b>líquido ${BRL(x.liquido)}</b>${x.precisaReajuste ? ` <span class="badge verm">Precisa reajustar +${BRL(x.reajusteReais)} (+${x.reajustePct}%)</span>` : ''}`).join('<br>');
+    r.porReserva.map((x) => `${x.data} — ${x.cliente} — ${x.servico}${x.pacoteNome ? ' <span class="badge verde badge-pacote">💛 ' + x.pacoteNome + (x.pacoteTipo === 'credito' ? ' — sessão já paga no pacote' : ' — compra do pacote') + '</span>' : ''}${x.cupomCodigo ? ' (cupom ' + x.cupomCodigo + ' -' + x.cupomPercentual + '%, desconto de ' + BRL(x.descontoCupom) + ')' : ''}: bruto ${BRL(x.bruto)}, material ${BRL(x.material)}, mimo ${BRL(x.mimo)}, água/energia/internet ${BRL(x.utilidades)}, tempo ${BRL(x.tempo)}, <b>líquido ${BRL(x.liquido)}</b>${x.precisaReajuste ? ` <span class="badge verm">Precisa reajustar +${BRL(x.reajusteReais)} (+${x.reajustePct}%)</span>` : ''}`).join('<br>');
 }
 async function loadEstoque() {
   const r = await admin('stock', {}); if (!r.ok) return;

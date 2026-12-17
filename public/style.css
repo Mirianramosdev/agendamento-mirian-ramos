@@ -110,7 +110,9 @@ input[type="checkbox"]{width:auto;min-height:0}
 .servico b,.svc-name{font-weight:500;font-size:1.02rem;line-height:1.3;display:block}
 .servico span,.svc-dur{font-size:.86rem;color:var(--muted);display:block;margin-top:2px}
 .servico span{font-size:1rem;color:var(--muted)}
-.servico img{width:100%;border-radius:8px;margin-bottom:8px}
+/* Foto do procedimento (como está no site hoje): grande, largura
+   total do cartão, acima do nome e do valor. */
+.servico-foto{width:100%;max-height:240px;object-fit:cover;border-radius:12px;display:block;margin-bottom:10px}
 
 /* ---------- calendário ---------- */
 .cal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
@@ -438,3 +440,27 @@ footer p{margin:4px 0}
 .menu-itens button.active{background:var(--olive);border-color:var(--olive);color:#fff}
 .menu-sair{margin-top:auto;padding:12px 14px;min-height:48px;background:transparent;color:var(--olive-dark);border:1.5px solid var(--border-strong);border-radius:12px;font-weight:700;cursor:pointer;text-align:left}
 body.menu-aberto{overflow:hidden}
+
+/* Pacotes mensais (cliente) */
+.modo-toggle{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+.modo-btn{padding:14px 10px;border-radius:14px;border:1.5px solid var(--border-strong);background:var(--bg-soft);color:var(--olive-dark);font-weight:700;cursor:pointer;min-height:52px}
+.modo-btn.sel{background:var(--olive);border-color:var(--olive);color:#fff}
+.pacote-categoria{font-family:Georgia,"Times New Roman",serif;color:var(--olive-dark);margin:18px 0 8px;font-size:1.1rem}
+.pacotes-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media (max-width:620px){.pacotes-grid{grid-template-columns:1fr}}
+.pacote-card{text-align:left;width:100%;cursor:pointer;color:var(--ink);background:var(--bg-soft);border:1.5px solid var(--border);border-radius:14px;padding:14px 16px;display:block}
+.pacote-card.sel{border-color:var(--gold);background:#f7ecc4;box-shadow:inset 0 0 0 1px var(--gold)}
+.pacote-card b{display:block;font-size:1.02rem;line-height:1.3}
+.pacote-conteudo{display:block;color:var(--muted);font-size:.9rem;margin:4px 0}
+.pacote-preco{display:block;font-size:1.02rem}.pacote-preco s{color:var(--muted)}.pacote-preco strong{font-size:1.18rem}
+.pacote-economia{display:inline-block;background:var(--olive);color:#fff;border-radius:999px;padding:6px 14px;font-size:.95rem;font-weight:600;margin-top:8px}
+.pacote-economia strong{font-weight:800}
+.pacote-sessoes-lista{display:grid;gap:8px;margin:12px 0}
+.pacote-sessao-btn{text-align:left;padding:12px 14px;border-radius:12px;border:1.5px solid var(--border-strong);background:var(--surface,#fff);color:var(--ink);cursor:pointer;min-height:52px}
+.pacote-sessao-btn.atual{border-color:var(--gold);background:#f7ecc4}
+.pacote-sessao-btn.pronta{border-color:var(--olive)}
+.pacote-credito-box{border:1.5px solid var(--olive);background:#f2f5e9;border-radius:14px;padding:14px 16px;margin-bottom:14px}
+.pacote-credito-box button{margin-top:10px}
+.pacote-badge{display:inline-block;background:#f7ecc4;border:1px solid var(--gold);color:var(--olive-dark);border-radius:999px;padding:1px 9px;font-size:.8rem;font-weight:700}
+
+.badge-pacote{font-size:.85rem;padding:3px 10px}

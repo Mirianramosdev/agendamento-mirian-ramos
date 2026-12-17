@@ -50,6 +50,7 @@
         <button data-tab="estoque">Estoque</button>
         <button data-tab="procedimentos">Procedimentos</button>
         <button data-tab="cupons">Cupons</button>
+        <button data-tab="pacotes">Pacotes mensais</button>
         <button data-tab="config">Configurações</button>
       </div>
       <button class="sec menu-sair" id="sair">Sair</button>
@@ -96,6 +97,7 @@
         <label for="novo-nasc">Data de nascimento</label><input id="novo-nasc" type="date">
         <label for="novo-pag">Pagamento</label><select id="novo-pag"><option value="pix_sinal">Pix — sinal de 50% (resto no dia)</option><option value="pix_integral">Pix integral (5% de desconto; com cupom, valor final do cupom)</option><option value="cartao_integral">Cartão de crédito (valor cheio, sem desconto)</option><option value="pagar_no_dia">Pagar no dia do procedimento</option></select>
         <label for="novo-cupom">Cupom de desconto (se a cliente tiver)</label><input id="novo-cupom" placeholder="Ex.: NATAL10" autocomplete="off" autocapitalize="characters">
+        <label><input type="checkbox" id="novo-usar-pacote" style="width:auto"> Usar crédito do pacote mensal da cliente (ela já pagou o pacote — nada a cobrar)</label><br>
         <label><input type="checkbox" id="novo-pago" style="width:auto"> Já foi pago</label><br>
         <button id="novo-agendar">Agendar</button> <button id="novo-cancelar" class="sec" type="button">Cancelar</button><span id="novo-msg"></span>
       </div>
@@ -228,6 +230,27 @@
       <button id="salvar-cupom">Salvar cupom</button> <button id="cancelar-cupom" class="sec hidden">Cancelar edição</button><span id="cupom-msg"></span>
       <h3>Cupons cadastrados</h3>
       <div id="lista-cupons"><p class="step-sub">Carregando…</p></div>
+    </section>
+
+    <section class="step hidden" id="tab-pacotes">
+      <div class="step-head"><span class="step-num" aria-hidden="true">✦</span><h2>Pacotes mensais</h2></div>
+      <p class="step-sub">Aqui você vê todos os pacotes vendidos: quem comprou, se já pagou, as sessões agendadas e quantas restam. Sessão de pacote aparece na agenda com o selo <b>“Pacote mensal — já pago”</b>, para você nunca cobrar de novo. Pagamento do pacote é só adiantado, no Pix ou cartão de crédito.</p>
+      <h3>Pacotes vendidos</h3>
+      <div id="lista-pacotes-vendidos"><p class="step-sub">Carregando…</p></div>
+      <h3>Cadastrar pacote vendido pessoalmente</h3>
+      <p class="step-sub">Para a cliente que comprou o pacote com você no WhatsApp ou pessoalmente: cadastre aqui e os créditos ficam livres para ela agendar pelo site (ou você agenda marcando “Usar crédito do pacote mensal”).</p>
+      <label for="pacote-manual-def">Pacote</label><select id="pacote-manual-def"></select>
+      <label for="pacote-manual-nome">Nome completo da cliente</label><input id="pacote-manual-nome" placeholder="Ex.: Maria Silva Santos">
+      <label for="pacote-manual-whats">WhatsApp</label><input id="pacote-manual-whats" inputmode="tel" placeholder="(65) 99999-9999">
+      <label for="pacote-manual-nasc">Data de nascimento</label><input id="pacote-manual-nasc" type="date">
+      <label for="pacote-manual-inicio">Validade começa em</label><input id="pacote-manual-inicio" type="date">
+      <label for="pacote-manual-pag">Pagamento</label>
+      <select id="pacote-manual-pag"><option value="pix_integral">Pix integral</option><option value="cartao_integral">Cartão de crédito</option></select>
+      <label><input type="checkbox" id="pacote-manual-pago" style="width:auto" checked> Já foi pago</label><br>
+      <button id="pacote-manual-salvar">Cadastrar pacote</button><span id="pacote-manual-msg"></span>
+      <h3>Valores dos pacotes à venda</h3>
+      <p class="step-sub">Você pode ajustar o valor (de/por) ou desativar um pacote. Quem já comprou continua com o valor e as sessões da época da compra.</p>
+      <div id="lista-pacotes-defs"><p class="step-sub">Carregando…</p></div>
     </section>
 
     <section class="step hidden" id="tab-config">
