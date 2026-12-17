@@ -26,8 +26,10 @@ const pagTexto = (pagamento, valorAgora, preco, cupomCodigo, cupomPercentual) =>
 // (ex.: no Instagram) e toca em Aplicar. Quem confere é o servidor
 // (validate-coupon) e quem recalcula os valores na reserva também é
 // o servidor — aqui é só mostrar o desconto aplicado. Ordem: primeiro
-// o cupom sobre o preço; depois Pix integral ganha mais 5%, sinal é
-// 50% do valor com cupom, cartão e pagar no dia são o valor com cupom.
+// o cupom sobre o preço e esse é o valor FINAL: com cupom, o Pix
+// integral não ganha os 5% extras (decisão da Mirian, 2026-12-17);
+// sem cupom, Pix integral mantém 5% de desconto. Sinal é 50% do valor
+// com cupom, cartão e pagar no dia são o valor com cupom.
 const money2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 let cupomAplicado = null; // { codigo, descontoPercentual } conferido pelo servidor
 let cupomErro = '';
@@ -500,7 +502,7 @@ function renderPayment() {
   const p = precoComCupom(pOriginal); // valor com cupom (ou o preço cheio, sem cupom)
   const opcoes = [
     { id: 'pix_sinal', label: p ? `Pix — sinal de 50%: ${BRL(money2(p * 0.5))} agora, resto no dia` : 'Pix — sinal de 50% para reservar (resto no dia)' },
-    { id: 'pix_integral', label: p ? `Pix integral: ${BRL(p)} → ${BRL(money2(p * 0.95))} (5% de desconto)` : 'Pix integral com 5% de desconto' },
+    { id: 'pix_integral', label: cupomAplicado ? (p ? `Pix integral: ${BRL(p)} (valor final com cupom)` : 'Pix integral (valor final com cupom)') : p ? `Pix integral: ${BRL(p)} → ${BRL(money2(p * 0.95))} (5% de desconto)` : 'Pix integral com 5% de desconto' },
   ];
   // Cartão de crédito só aparece com o pagamento automático ligado:
   // é ele que cobra na página segura da InfinitePay (à vista ou
@@ -547,9 +549,11 @@ function renderPayment() {
     return;
   }
   if (state.pagamento === 'pix_integral' || state.pagamento === 'pix_sinal') {
-    const valorAgora = state.pagamento === 'pix_sinal' ? money2(p * 0.5) : money2(p * 0.95);
+    const valorAgora = state.pagamento === 'pix_sinal' ? money2(p * 0.5) : cupomAplicado ? p : money2(p * 0.95);
     const linhas = state.pagamento === 'pix_integral'
-      ? [...linhasCupom, ['Desconto Pix integral <small>(5%)</small>', '- ' + BRL(money2(p - valorAgora))], ['Você paga agora', BRL(valorAgora), true]]
+      ? cupomAplicado
+        ? [...linhasCupom, ['Você paga agora <small>(valor final com cupom)</small>', BRL(valorAgora), true]]
+        : [...linhasCupom, ['Desconto Pix integral <small>(5%)</small>', '- ' + BRL(money2(p - valorAgora))], ['Você paga agora', BRL(valorAgora), true]]
       : [...linhasCupom, ['Você paga agora <small>(sinal de 50%)</small>', BRL(valorAgora), true], ['Restante no dia', BRL(money2(p - valorAgora))]];
     // Pix dentro do site (Mercado Pago): QR Code aqui mesmo, sem sair
     // do site e sem preencher nada de novo. Sem Mercado Pago, mas com
@@ -607,7 +611,7 @@ function renderResumo() {
   const precoFinal = state.servico ? precoComCupom(state.servico.preco) : null;
   const cupomResumo = cupomAplicado && state.servico
     ? `<br>Cupom ${escHtml(cupomAplicado.codigo)} (-${cupomAplicado.descontoPercentual}%): de ${BRL(state.servico.preco)} por <b>${BRL(precoFinal)}</b>` : '';
-  $('resumo').innerHTML = (state.servico ? `<b>${state.servico.nome}</b> — ${BRL(precoFinal)}${cupomResumo}<br>Dia: ${state.data ? state.data.split('-').reverse().join('/') : '—'} às ${state.hora || '—'}<br>Pagamento: ${state.pagamento === 'pix_sinal' ? 'Pix — sinal de 50%' : state.pagamento === 'pix_integral' ? 'Pix integral (5% de desconto)' : state.pagamento === 'cartao_integral' ? 'Cartão de crédito (à vista ou parcelado)' : state.pagamento === 'pagar_no_dia' ? 'Pagar no dia' : '—'}` : 'Escolha o procedimento, o dia e o horário.')
+  $('resumo').innerHTML = (state.servico ? `<b>${state.servico.nome}</b> — ${BRL(precoFinal)}${cupomResumo}<br>Dia: ${state.data ? state.data.split('-').reverse().join('/') : '—'} às ${state.hora || '—'}<br>Pagamento: ${state.pagamento === 'pix_sinal' ? 'Pix — sinal de 50%' : state.pagamento === 'pix_integral' ? (cupomAplicado ? 'Pix integral (valor final com cupom)' : 'Pix integral (5% de desconto)') : state.pagamento === 'cartao_integral' ? 'Cartão de crédito (à vista ou parcelado)' : state.pagamento === 'pagar_no_dia' ? 'Pagar no dia' : '—'}` : 'Escolha o procedimento, o dia e o horário.')
     + `<ul class="check">${item(!!state.servico, 'Procedimento', state.servico ? state.servico.nome : '')}${item(!!state.data, 'Dia', state.data ? state.data.split('-').reverse().join('/') : '')}${item(!!state.hora, 'Horário', state.hora)}${item(!!$('nome').value.trim(), 'Nome completo')}${item(!!$('whats').value.trim(), 'WhatsApp')}${item(!!$('nasc').value, 'Data de nascimento')}${codigoCupomDigitado() ? item(!!cupomAplicado, 'Cupom de desconto', cupomAplicado ? cupomAplicado.codigo + ' (-' + cupomAplicado.descontoPercentual + '%)' : '') : ''}${item(!!state.pagamento, 'Pagamento')}${item($('lgpd').checked, 'Autorização de uso dos dados')}</ul>`
     + (faltam.length ? `<p class="check-falta">Ainda falta: ${faltam.join(', ')}.</p>` : `<p class="check-ok">Tudo pronto — toque em ${prePagoAutomatico() ? 'Confirmar e pagar' : 'Confirmar agendamento'}.</p>`);
   // O botão fica sempre clicável: se faltar algo, o toque mostra
@@ -717,7 +721,7 @@ function baixarConfirmacao() {
   // ela envia no WhatsApp, como sempre.
   const r = window.__booking; if (!r) return;
   const pag = r.pagamento === 'pix_sinal' ? 'Sinal 50% Pix — ' + BRL(r.valorAgora) + ' pago agora, resto no dia'
-    : r.pagamento === 'pix_integral' ? 'Pix integral — ' + BRL(r.valorAgora) + ' (5% de desconto no Pix)'
+    : r.pagamento === 'pix_integral' ? 'Pix integral — ' + BRL(r.valorAgora) + (r.cupomCodigo ? ' (valor final com cupom)' : ' (5% de desconto no Pix)')
     : r.pagamento === 'cartao_integral' ? 'Cartão de crédito — ' + BRL(r.valorAgora) + (r.cupomCodigo ? '' : ' (valor cheio, sem desconto)') : 'Pagar no dia do procedimento';
   const texto = ['CONFIRMAÇÃO DE AGENDAMENTO — MIRIAN RAMOS NAIL DESIGN', '',
     'Cliente: ' + $('nome').value.trim(), 'WhatsApp: ' + $('whats').value.trim(),
