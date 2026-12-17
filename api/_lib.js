@@ -6,6 +6,22 @@
 const { kv } = require('@vercel/kv');
 const crypto = require('crypto');
 
+// Dias e horários de atendimento editáveis pela Mirian na área dela
+// (aba "Dias e horários"). A semana padrão é a de sempre: seg a sex
+// 18:30 e 20:00, sábado 14:00, 16:00, 18:00 e 20:00, domingo fechado.
+// Fica guardado na config do KV como texto JSON (schedule /
+// scheduleExceptions); config antiga sem esses campos usa o padrão,
+// sem perder nada do que já está salvo.
+const DEFAULT_SCHEDULE = {
+  0: { aberto: false, horarios: [] },
+  1: { aberto: true, horarios: ['18:30', '20:00'] },
+  2: { aberto: true, horarios: ['18:30', '20:00'] },
+  3: { aberto: true, horarios: ['18:30', '20:00'] },
+  4: { aberto: true, horarios: ['18:30', '20:00'] },
+  5: { aberto: true, horarios: ['18:30', '20:00'] },
+  6: { aberto: true, horarios: ['14:00', '16:00', '18:00', '20:00'] },
+};
+
 const DEFAULT_CONFIG = {
   startDate: '2026-12-08', // início dos atendimentos — a Mirian atende já em dezembro (mudou 2026-12-08)
   whatsapp: '5579998628286',
@@ -38,6 +54,12 @@ const DEFAULT_CONFIG = {
   mpPayerEmail: '',
   mpUltimoErro: '',
   mpUltimoErroEm: '',
+  // Dias e horários de atendimento (JSON): schedule = semana padrão
+  // por dia da semana (0=dom ... 6=sáb); scheduleExceptions = dia
+  // específico com horário especial ou fechado (ex.: a folga da semana
+  // dela, que muda toda semana, com o dia inteiro aberto).
+  schedule: JSON.stringify(DEFAULT_SCHEDULE),
+  scheduleExceptions: '{}',
 };
 
 const SERVICES_SEED = [
@@ -51,7 +73,9 @@ const SERVICES_SEED = [
   { id: 'remocao-along', nome: 'Remoção de alongamento', preco: 80, ehManutencao: false, ativo: true },
 ];
 
-// Horários por dia da semana (0=dom ... 6=sáb). Domingo: fechado.
+// Horários padrão por dia da semana (0=dom ... 6=sáb), derivados da
+// semana padrão acima. Os horários de verdade vêm da config editável
+// (horariosDoDia); SLOTS fica só como referência do padrão inicial.
 const SLOTS = { 1: ['18:30', '20:00'], 2: ['18:30', '20:00'], 3: ['18:30', '20:00'], 4: ['18:30', '20:00'], 5: ['18:30', '20:00'], 6: ['14:00', '16:00', '18:00', '20:00'] };
 const SLOT_HOURS = 2;
 
@@ -70,6 +94,13 @@ function cuiabaTodayStr(agora) {
   const p = {}; parts.forEach((x) => { p[x.type] = x.value; });
   return p.year + '-' + p.month + '-' + p.day;
 }
+// "Agora" (HH:MM) no fuso da Mirian: horário de hoje que já passou não
+// pode ser reservado, mesmo com o servidor da Vercel em UTC.
+function cuiabaNowStr(agora) {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Cuiaba', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(agora || new Date());
+  const p = {}; parts.forEach((x) => { p[x.type] = x.value; });
+  return p.hour + ':' + p.minute;
+}
 function cuiabaDataExtenso(agora) {
   const s = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Cuiaba', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(agora || new Date());
   return s.charAt(0).toUpperCase() + s.slice(1);
@@ -77,11 +108,141 @@ function cuiabaDataExtenso(agora) {
 function send(res, status, obj) { res.status(status).json(obj); }
 function readBody(req) { return req.body && typeof req.body === 'object' ? req.body : {}; }
 
+// ---- Dias e horários de atendimento (editáveis pela Mirian) ----
+// schedule: { 0..6: { aberto, horarios: ['HH:MM', ...] } } (0=dom).
+// scheduleExceptions: { 'AAAA-MM-DD': { fechado, horarios: [...] } } —
+// o dia específico manda mais que a semana padrão: fechado = sem
+// atendimento naquele dia; aberto = só aqueles horários naquele dia
+// (é assim que ela abre o dia inteiro na folga da semana). Dia
+// bloqueado (aba Dias bloqueados) manda mais que tudo: sem horários.
+const HORARIO_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const DATA_RE = /^\d{4}-\d{2}-\d{2}$/;
+// Lista de horários limpa: só HH:MM válido, sem repetir, em ordem.
+function normalizarHorarios(lista) {
+  if (!Array.isArray(lista)) return [];
+  return [...new Set(lista.map((h) => String(h || '').trim()).filter((h) => HORARIO_RE.test(h)))].sort();
+}
+function parseJsonSeguro(valor, padrao) {
+  if (valor && typeof valor === 'object') return valor;
+  try { const v = JSON.parse(String(valor || '')); return v && typeof v === 'object' ? v : padrao; } catch (e) { return padrao; }
+}
+// Semana completa e válida a partir do que estiver salvo: dia que
+// falta ou vem torto volta para o padrão daquele dia (config antiga,
+// de antes desta aba existir, simplesmente usa a semana de sempre).
+function normalizarSchedule(bruto) {
+  const salvo = parseJsonSeguro(bruto, {});
+  const out = {};
+  for (let d = 0; d <= 6; d++) {
+    const padrao = DEFAULT_SCHEDULE[d];
+    const dia = salvo[d] !== undefined ? salvo[d] : salvo[String(d)];
+    if (!dia || typeof dia !== 'object') { out[d] = { aberto: padrao.aberto, horarios: [...padrao.horarios] }; continue; }
+    const horarios = normalizarHorarios(dia.horarios);
+    out[d] = { aberto: dia.aberto === true || dia.aberto === 'true', horarios };
+  }
+  return out;
+}
+function normalizarExcecoes(bruto) {
+  const salvo = parseJsonSeguro(bruto, {});
+  const out = {};
+  for (const [data, exc] of Object.entries(salvo)) {
+    if (!DATA_RE.test(data) || !exc || typeof exc !== 'object') continue;
+    out[data] = { fechado: exc.fechado === true || exc.fechado === 'true', horarios: normalizarHorarios(exc.horarios) };
+  }
+  return out;
+}
+// Validação estrita do que ela salva na aba: horário inválido ou dia
+// aberto sem nenhum horário é recusado com explicação, nunca salvo torto.
+function validarSchedule(bruto) {
+  if (!bruto || typeof bruto !== 'object') return { ok: false, error: 'Dias e horários inválidos.' };
+  const nomes = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+  const schedule = {};
+  for (let d = 0; d <= 6; d++) {
+    const dia = bruto[d] !== undefined ? bruto[d] : bruto[String(d)];
+    if (!dia || typeof dia !== 'object') return { ok: false, error: 'Faltou configurar ' + nomes[d] + '.' };
+    const lista = Array.isArray(dia.horarios) ? dia.horarios : [];
+    for (const h of lista) {
+      if (!HORARIO_RE.test(String(h || '').trim()))
+        return { ok: false, error: 'Horário inválido em ' + nomes[d] + ': use o formato HH:MM, por exemplo 18:30.' };
+    }
+    const horarios = normalizarHorarios(lista);
+    const aberto = dia.aberto === true || dia.aberto === 'true';
+    if (aberto && !horarios.length)
+      return { ok: false, error: 'Você marcou que atende ' + (d === 0 || d === 6 ? 'no ' : 'na ') + nomes[d] + ', mas não colocou nenhum horário. Adicione pelo menos um horário ou marque "Não atende".' };
+    schedule[d] = { aberto, horarios };
+  }
+  return { ok: true, schedule };
+}
+function validarExcecao(data, fechado, horariosBrutos) {
+  if (!DATA_RE.test(String(data || ''))) return { ok: false, error: 'Escolha o dia do horário especial.' };
+  if (String(data) < cuiabaTodayStr()) return { ok: false, error: 'Esse dia já passou. Escolha um dia de hoje em diante.' };
+  const lista = Array.isArray(horariosBrutos) ? horariosBrutos : [];
+  for (const h of lista) {
+    if (!HORARIO_RE.test(String(h || '').trim()))
+      return { ok: false, error: 'Horário inválido: use o formato HH:MM, por exemplo 08:00.' };
+  }
+  const horarios = normalizarHorarios(lista);
+  const ehFechado = fechado === true || fechado === 'true';
+  if (!ehFechado && !horarios.length)
+    return { ok: false, error: 'Adicione pelo menos um horário para esse dia, ou escolha "Fechar neste dia".' };
+  return { ok: true, excecao: { fechado: ehFechado, horarios: ehFechado ? [] : horarios } };
+}
+// Horários de atendimento de uma data: exceção do dia manda mais que a
+// semana padrão. (Dia bloqueado é conferido à parte e ganha de tudo.)
+function horariosDoDia(cfg, iso) {
+  const exc = (cfg.scheduleExceptions || {})[iso];
+  if (exc) return exc.fechado ? [] : [...exc.horarios];
+  const dia = (cfg.schedule || DEFAULT_SCHEDULE)[parseDate(iso).getDay()];
+  return dia && dia.aberto ? [...dia.horarios] : [];
+}
+const fmtHoraTexto = (h) => { const [hh, mm] = String(h).split(':'); return Number(hh) + 'h' + (mm === '00' ? '' : mm); };
+const juntarLista = (itens) => itens.length <= 1 ? (itens[0] || '') : itens.slice(0, -1).join(', ') + ' e ' + itens[itens.length - 1];
+// Texto dos horários para o topo do site, gerado da semana padrão:
+// dias seguidos com os mesmos horários viram um grupo só, ex.:
+// "Seg a sex, 18h30 e 20h · Sábado, 14h, 16h, 18h e 20h".
+// A página da cliente gera o mesmo texto no navegador (client.js).
+function textoHorarios(schedule) {
+  const ordem = [1, 2, 3, 4, 5, 6, 0]; // segunda ... domingo
+  const curto = { 0: 'Dom', 1: 'Seg', 2: 'Ter', 3: 'Qua', 4: 'Qui', 5: 'Sex', 6: 'Sáb' };
+  const longo = { 0: 'Domingo', 1: 'Segunda', 2: 'Terça', 3: 'Quarta', 4: 'Quinta', 5: 'Sexta', 6: 'Sábado' };
+  const grupos = [];
+  for (const d of ordem) {
+    const dia = schedule[d];
+    if (!dia || !dia.aberto || !dia.horarios.length) continue;
+    const chave = dia.horarios.join(',');
+    const ultimo = grupos[grupos.length - 1];
+    // Só junta se for o dia seguinte na ordem e com os mesmos horários.
+    if (ultimo && ultimo.chave === chave && ordem.indexOf(d) === ordem.indexOf(ultimo.dias[ultimo.dias.length - 1]) + 1) ultimo.dias.push(d);
+    else grupos.push({ chave, dias: [d], horarios: dia.horarios });
+  }
+  if (!grupos.length) return 'Atendimento com horário a combinar';
+  return grupos.map((g) => {
+    const rotulo = g.dias.length === 1 ? longo[g.dias[0]]
+      : g.dias.length === 2 ? curto[g.dias[0]] + ' e ' + curto[g.dias[1]].toLowerCase()
+      : curto[g.dias[0]] + ' a ' + curto[g.dias[g.dias.length - 1]].toLowerCase();
+    return rotulo + ', ' + juntarLista(g.horarios.map(fmtHoraTexto));
+  }).join(' · ');
+}
+// Dias da semana fechados, para o texto completo (ex.: "Domingo fechado").
+function textoDiasFechados(schedule) {
+  const ordem = [1, 2, 3, 4, 5, 6, 0];
+  const longo = { 0: 'Domingo', 1: 'Segunda', 2: 'Terça', 3: 'Quarta', 4: 'Quinta', 5: 'Sexta', 6: 'Sábado' };
+  const fechados = ordem.filter((d) => { const dia = schedule[d]; return !dia || !dia.aberto || !dia.horarios.length; });
+  if (!fechados.length) return '';
+  return juntarLista(fechados.map((d) => longo[d])) + (fechados.length === 1 ? ' fechado' : ' fechados');
+}
+
 // ---- Config / serviços (com seed na primeira chamada) ----
 async function getConfig() {
   const cfg = await kv.hgetall('config');
-  if (!cfg || !Object.keys(cfg).length) { await kv.hset('config', DEFAULT_CONFIG); return { ...DEFAULT_CONFIG }; }
+  if (!cfg || !Object.keys(cfg).length) {
+    await kv.hset('config', DEFAULT_CONFIG);
+    return { ...DEFAULT_CONFIG, schedule: normalizarSchedule(DEFAULT_CONFIG.schedule), scheduleExceptions: {} };
+  }
   const merged = { ...DEFAULT_CONFIG, ...cfg };
+  // Dias e horários: devolve sempre objetos válidos (config antiga sem
+  // esses campos = semana padrão de sempre, sem perder nada salvo).
+  merged.schedule = normalizarSchedule(merged.schedule);
+  merged.scheduleExceptions = normalizarExcecoes(merged.scheduleExceptions);
   // Migração única (2026-12-08): a data guardada ainda era o padrão antigo
   // 25/01/2027, que a Mirian nunca confirmou — ela já atende em dezembro.
   // Se a data guardada for exatamente essa, usa a nova data padrão.
@@ -672,4 +833,4 @@ function originFromReq(req) {
   return host ? proto + '://' + host : 'https://agendamento-mirian-ramos.vercel.app';
 }
 
-module.exports = { kv, DEFAULT_CONFIG, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, cuiabaTodayStr, cuiabaDataExtenso, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking, PAGAMENTO_LABEL, valorRecebido, statusPagamento, dashboardData, infiniteTagLimpa, infiniteConfigurado, criarLinkInfinitePay, testarConexaoInfinitePay, verificarPagamentoInfinitePay, marcarPagoInfinitePay, mpConfigurado, criarPixMercadoPago, buscarPagamentoMP, pagamentoMPConfirma, verificarPagamentoMercadoPago, marcarPagoMercadoPago, testarConexaoMercadoPago, originFromReq };
+module.exports = { kv, DEFAULT_CONFIG, DEFAULT_SCHEDULE, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, cuiabaTodayStr, cuiabaNowStr, normalizarHorarios, normalizarSchedule, normalizarExcecoes, validarSchedule, validarExcecao, horariosDoDia, textoHorarios, textoDiasFechados, cuiabaDataExtenso, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking, PAGAMENTO_LABEL, valorRecebido, statusPagamento, dashboardData, infiniteTagLimpa, infiniteConfigurado, criarLinkInfinitePay, testarConexaoInfinitePay, verificarPagamentoInfinitePay, marcarPagoInfinitePay, mpConfigurado, criarPixMercadoPago, buscarPagamentoMP, pagamentoMPConfirma, verificarPagamentoMercadoPago, marcarPagoMercadoPago, testarConexaoMercadoPago, originFromReq };

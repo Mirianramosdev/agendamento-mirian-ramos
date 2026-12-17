@@ -34,7 +34,9 @@ module.exports = async (req, res) => {
 
     if (req.method === 'GET' && action === 'config') {
       const services = (await L.listServices()).filter((s) => s.ativo);
-      return L.send(res, 200, { ok: true, startDate: cfg.startDate, whatsapp: cfg.whatsapp, whatsappDisplay: cfg.whatsappDisplay, address: cfg.address, festiveMode: !!cfg.festiveMode, pixKey: cfg.pixKey || '', pagamentoAutomatico: L.infiniteConfigurado(cfg), pixQrAtivo: L.mpConfigurado(cfg), services });
+      // Dias e horários editáveis vão junto (sem segredo nenhum): a
+      // página monta o texto do topo e o calendário a partir deles.
+      return L.send(res, 200, { ok: true, startDate: cfg.startDate, whatsapp: cfg.whatsapp, whatsappDisplay: cfg.whatsappDisplay, address: cfg.address, festiveMode: !!cfg.festiveMode, pixKey: cfg.pixKey || '', pagamentoAutomatico: L.infiniteConfigurado(cfg), pixQrAtivo: L.mpConfigurado(cfg), schedule: cfg.schedule, scheduleExceptions: cfg.scheduleExceptions, horariosTexto: L.textoHorarios(cfg.schedule), services });
     }
 
     if (req.method === 'GET' && action === 'photos') {
@@ -47,17 +49,28 @@ module.exports = async (req, res) => {
       const y = Number(month.slice(0, 4)), m = Number(month.slice(5, 7)) - 1;
       const daysInMonth = new Date(y, m + 1, 0).getDate();
       const blocked = await L.listBlockedDates();
+      const hoje = L.cuiabaTodayStr();
+      const agora = L.cuiabaNowStr();
       const days = {};
+      const fechados = []; // dias sem atendimento (semana padrão ou dia especial fechado)
       for (let d = 1; d <= daysInMonth; d++) {
         const iso = y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
-        const slots = L.SLOTS[new Date(y, m, d).getDay()] || [];
-        // Dia bloqueado pela Mirian: nenhum horário, como se estivesse esgotado.
-        if (blocked.includes(iso) || iso < L.todayStr() || iso < cfg.startDate || !slots.length) { days[iso] = []; continue; }
+        // Horários daquele dia: semana padrão editável, com o dia
+        // especial (exceção) mandando mais — inclusive abrir um dia
+        // normalmente fechado, como a folga da semana dela.
+        const slots = L.horariosDoDia(cfg, iso);
+        if (!slots.length) fechados.push(iso);
+        // Dia bloqueado pela Mirian: nenhum horário, como se estivesse
+        // esgotado — o bloqueio ganha até do horário especial do dia.
+        if (blocked.includes(iso) || iso < hoje || iso < cfg.startDate || !slots.length) { days[iso] = []; continue; }
         const free = [];
-        for (const h of slots) { if (!(await L.kv.get('slot:' + iso + '|' + h))) free.push(h); }
+        for (const h of slots) {
+          if (iso === hoje && h <= agora) continue; // horário de hoje que já passou
+          if (!(await L.kv.get('slot:' + iso + '|' + h))) free.push(h);
+        }
         days[iso] = free; // vazio = dia Esgotado
       }
-      return L.send(res, 200, { ok: true, month, startDate: cfg.startDate, days, blocked });
+      return L.send(res, 200, { ok: true, month, startDate: cfg.startDate, days, blocked, fechados });
     }
 
     if (req.method === 'GET' && action === 'payment-status') {
@@ -105,13 +118,18 @@ module.exports = async (req, res) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(nasc)) return L.send(res, 400, { ok: false, error: 'Informe a data de nascimento.' });
       const data = String(b.data || ''), hora = String(b.hora || '');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return L.send(res, 400, { ok: false, error: 'Data inválida.' });
-      if (data < L.todayStr()) return L.send(res, 400, { ok: false, error: 'Essa data já passou.' });
+      if (data < L.cuiabaTodayStr()) return L.send(res, 400, { ok: false, error: 'Essa data já passou.' });
       if (data < cfg.startDate) return L.send(res, 400, { ok: false, error: 'Os atendimentos começam em ' + cfg.startDate + '.' });
       // Dia bloqueado pela Mirian: rejeitado no servidor, mesmo que alguém
-      // tente reservar direto pela API sem passar pelo calendário.
+      // tente reservar direto pela API sem passar pelo calendário. O
+      // bloqueio ganha até do horário especial daquele dia.
       if (await L.isBlockedDate(data)) return L.send(res, 400, { ok: false, error: 'Esse dia está indisponível — a Mirian não atende nessa data. Escolha outro dia.' });
-      if (!(L.SLOTS[L.parseDate(data).getDay()] || []).includes(hora))
-        return L.send(res, 400, { ok: false, error: 'Horário indisponível nesse dia (domingo fechado).' });
+      // Horário precisa ser um dos horários de atendimento daquele dia
+      // (semana padrão editável ou dia especial), conferido no servidor.
+      if (!L.horariosDoDia(cfg, data).includes(hora))
+        return L.send(res, 400, { ok: false, error: 'Horário indisponível nesse dia. Escolha um dos horários de atendimento.' });
+      if (data === L.cuiabaTodayStr() && hora <= L.cuiabaNowStr())
+        return L.send(res, 400, { ok: false, error: 'Esse horário de hoje já passou. Escolha outro horário.' });
 
       // Preço SEMPRE do servidor — nunca do que veio do navegador.
       const preco = L.money(svc.preco);

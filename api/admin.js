@@ -2,7 +2,8 @@
 // status / criar-senha-no-primeiro-acesso / login).
 // POST { action, token?, ... }
 // Ações: status, create-password, login, logout, dashboard, bookings,
-// blocked-dates, block-date, unblock-date, mark-paid,
+// blocked-dates, block-date, unblock-date, get-schedule, set-schedule,
+// set-schedule-exception, delete-schedule-exception, mark-paid,
 // cancel-booking, delete-booking, delete-client, retry-calendar, admin-book,
 // clients, report, finance, add-expense, expenses, stock, stock-save, stock-delete,
 // services, service-save, get-config, set-config, set-infinitepay,
@@ -114,11 +115,15 @@ module.exports = async (req, res) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(nasc)) return L.send(res, 400, { ok: false, error: 'Informe a data de nascimento.' });
       const data = String(body.data || ''), hora = String(body.hora || '');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return L.send(res, 400, { ok: false, error: 'Data inválida.' });
-      if (data < L.todayStr()) return L.send(res, 400, { ok: false, error: 'Essa data já passou.' });
+      if (data < L.cuiabaTodayStr()) return L.send(res, 400, { ok: false, error: 'Essa data já passou.' });
       if (data < cfg.startDate) return L.send(res, 400, { ok: false, error: 'Os atendimentos começam em ' + cfg.startDate + '.' });
       if (await L.isBlockedDate(data)) return L.send(res, 400, { ok: false, error: 'Esse dia está indisponível — a Mirian não atende nessa data. Escolha outro dia.' });
-      if (!(L.SLOTS[L.parseDate(data).getDay()] || []).includes(hora))
-        return L.send(res, 400, { ok: false, error: 'Horário indisponível nesse dia (domingo fechado).' });
+      // Mesma regra da página da cliente: só horário de atendimento
+      // daquele dia (semana padrão ou dia especial dela).
+      if (!L.horariosDoDia(cfg, data).includes(hora))
+        return L.send(res, 400, { ok: false, error: 'Horário indisponível nesse dia. Se quiser atender nesse horário, adicione ele na aba Dias e horários.' });
+      if (data === L.cuiabaTodayStr() && hora <= L.cuiabaNowStr())
+        return L.send(res, 400, { ok: false, error: 'Esse horário de hoje já passou. Escolha outro horário.' });
 
       // Preço SEMPRE do servidor — nunca do que veio do navegador.
       const preco = L.money(svc.preco);
@@ -144,6 +149,39 @@ module.exports = async (req, res) => {
     if (action === 'blocked-dates') return L.send(res, 200, { ok: true, blocked: await L.listBlockedDates() });
     if (action === 'block-date') return L.send(res, 200, await L.blockDate(String(body.data || '')));
     if (action === 'unblock-date') return L.send(res, 200, await L.unblockDate(String(body.data || '')));
+    // Dias e horários de atendimento (aba "Dias e horários"): só a
+    // Mirian, com senha, vê e muda. A página pública só lê o resultado.
+    if (action === 'get-schedule') {
+      return L.send(res, 200, { ok: true, schedule: cfg.schedule, scheduleExceptions: cfg.scheduleExceptions, blocked: await L.listBlockedDates(), horariosTexto: L.textoHorarios(cfg.schedule) });
+    }
+    if (action === 'set-schedule') {
+      const v = L.validarSchedule(body.schedule);
+      if (!v.ok) return L.send(res, 400, { ok: false, error: v.error });
+      await L.setConfig('schedule', JSON.stringify(v.schedule));
+      return L.send(res, 200, { ok: true, schedule: v.schedule, horariosTexto: L.textoHorarios(v.schedule) });
+    }
+    // Horário especial de um dia específico (a folga da semana dela,
+    // que muda toda semana: abre o dia inteiro só naquela data; ou
+    // fecha um dia específico). Dia bloqueado continua ganhando: se o
+    // dia estiver bloqueado, avisa que precisa desbloquear também.
+    if (action === 'set-schedule-exception') {
+      const data = String(body.data || '');
+      const v = L.validarExcecao(data, body.fechado, body.horarios);
+      if (!v.ok) return L.send(res, 400, { ok: false, error: v.error });
+      const excecoes = { ...cfg.scheduleExceptions, [data]: v.excecao };
+      await L.setConfig('scheduleExceptions', JSON.stringify(excecoes));
+      const bloqueado = await L.isBlockedDate(data);
+      return L.send(res, 200, { ok: true, scheduleExceptions: excecoes, bloqueado,
+        aviso: bloqueado && !v.excecao.fechado ? 'Atenção: esse dia também está bloqueado na aba Dias bloqueados, e o bloqueio ganha — nenhuma cliente consegue agendar nele. Desbloqueie o dia para os horários especiais valerem.' : '' });
+    }
+    if (action === 'delete-schedule-exception') {
+      const data = String(body.data || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return L.send(res, 400, { ok: false, error: 'Data inválida.' });
+      const excecoes = { ...cfg.scheduleExceptions };
+      delete excecoes[data];
+      await L.setConfig('scheduleExceptions', JSON.stringify(excecoes));
+      return L.send(res, 200, { ok: true, scheduleExceptions: excecoes });
+    }
     if (action === 'mark-paid') {
       const b = await L.getBooking(body.bookingId); if (!b) return L.send(res, 404, { ok: false, error: 'Reserva não encontrada.' });
       b.pago = !!body.pago; await L.saveBooking(b); return L.send(res, 200, { ok: true });
