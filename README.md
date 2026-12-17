@@ -57,8 +57,7 @@ sistema-vercel/
 - Endereço: Rua Santa Fé, 242S, Centro, Lucas do Rio Verde, CEP 78460-019.
 - WhatsApp: (79) 99862-8286.
 - Pagamento (a cliente escolhe primeiro): Pix sinal de 50% (sem desconto,
-  resto no dia) · Pix integral com 5% de desconto (mostra valor original e
-  valor com desconto) · cartão de crédito (valor cheio, sem desconto, à
+  resto no dia) · Pix integral com 5% de desconto sem cupom (com cupom, o valor do cupom é o final, sem somar os 5%) · cartão de crédito (valor cheio, sem desconto, à
   vista ou parcelado — só aparece com o pagamento automático ligado) ·
   pagar no dia. No modo festivo, só pagamento antecipado (Pix ou cartão).
 - **Data de início: 25/01/2027** (padrão). Antes dessa data nenhum dia pode
@@ -113,10 +112,12 @@ paga o valor cheio achando que o desconto entrou. Trocar o dia **ou o procedimen
 (a % pode mudar, ou o cupom pode não valer para o novo procedimento —
 nesse caso a confirmação trava com explicação).
 
-Ordem dos descontos: **primeiro o cupom** sobre o preço do procedimento;
-depois as regras de sempre sobre o valor já com cupom — Pix integral ganha
-mais 5%, sinal é 50% do valor com cupom, cartão e pagar no dia são o valor
-com cupom. Na reserva, `preco` é o valor final com cupom (é ele que Pix
+Ordem dos descontos (decisão da Mirian, 2026-12-17): **com cupom, o valor
+com cupom é o valor final** — o Pix integral paga esse valor exato, sem
+somar os 5% (modelo de R$ 90 paga R$ 90). **Sem cupom**, o Pix integral
+mantém os 5% de desconto de sempre. Sinal é 50% do valor com cupom,
+cartão e pagar no dia são o valor com cupom. Reservas já feitas/pagas
+antes da mudança não são alteradas. Na reserva, `preco` é o valor final com cupom (é ele que Pix
 Mercado Pago, link InfinitePay, webhooks, dashboard e finanças usam) e
 ficam guardados `valorOriginal`, `descontoCupom`, `cupomCodigo` e
 `cupomPercentual`: o selo "Cupom NATAL10 (-10%)" aparece em Agendamentos,
