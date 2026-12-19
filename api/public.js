@@ -42,7 +42,10 @@ module.exports = async (req, res) => {
       const services = (await L.listServices()).filter((s) => s.ativo);
       // Dias e horários editáveis vão junto (sem segredo nenhum): a
       // página monta o texto do topo e o calendário a partir deles.
-      return L.send(res, 200, { ok: true, startDate: cfg.startDate, whatsapp: cfg.whatsapp, whatsappDisplay: cfg.whatsappDisplay, address: cfg.address, festiveMode: !!cfg.festiveMode, pixKey: cfg.pixKey || '', pagamentoAutomatico: L.infiniteConfigurado(cfg), pixQrAtivo: L.mpConfigurado(cfg), schedule: cfg.schedule, scheduleExceptions: cfg.scheduleExceptions, horariosTexto: L.textoHorarios(cfg.schedule), services, packages: (cfg.packages || []).filter((x) => x.ativo), regrasPacote: L.REGRAS_PACOTE });
+      return L.send(res, 200, { ok: true, startDate: cfg.startDate, whatsapp: cfg.whatsapp, whatsappDisplay: cfg.whatsappDisplay, address: cfg.address, festiveMode: !!cfg.festiveMode, pixKey: cfg.pixKey || '', pagamentoAutomatico: L.infiniteConfigurado(cfg), pixQrAtivo: L.mpConfigurado(cfg), schedule: cfg.schedule, scheduleExceptions: cfg.scheduleExceptions, horariosTexto: L.textoHorarios(cfg.schedule), services, packages: (cfg.packages || []).filter((x) => x.ativo
+        // Pacote com procedimento desativado sai da vitrine até ela
+        // ajustar a composição (a reserva também confere no servidor).
+        && (x.sessoes || []).every((sessao) => services.some((sv) => sv.id === sessao.servicoId))), regrasPacote: L.REGRAS_PACOTE });
     }
 
     if (req.method === 'GET' && action === 'photos') {
@@ -155,6 +158,11 @@ module.exports = async (req, res) => {
       const defPacote = comprarPacote ? (cfg.packages || []).find((x) => x.id === String(b.pacoteDefId || b.comprarPacote || '') && x.ativo) : null;
       if (comprarPacote && !defPacote)
         return L.send(res, 400, { ok: false, error: 'Pacote mensal inválido ou indisponível.' });
+      if (comprarPacote) {
+        const servicosAtivos = new Set((await L.listServices()).filter((x) => x.ativo).map((x) => x.id));
+        if (!(defPacote.sessoes || []).every((sessao) => servicosAtivos.has(sessao.servicoId)))
+          return L.send(res, 400, { ok: false, error: 'Este pacote está temporariamente indisponível. Escolha outro pacote ou fale com a Mirian no WhatsApp.' });
+      }
       if (comprarPacote && defPacote.primeiraSessaoServicoId !== svc.id)
         return L.send(res, 400, { ok: false, error: 'A primeira sessão deste pacote é ' + defPacote.sessoes[0].servicoNome + '.' });
       if (comprarPacote && !['pix_integral', 'cartao_integral'].includes(b.pagamento))

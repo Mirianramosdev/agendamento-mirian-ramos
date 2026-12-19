@@ -961,8 +961,20 @@ async function loadPacotes() {
   const r = await admin('packages', {});
   if (!r.ok) return;
   PACOTES_DEFS = r.definitions || [];
+  PACOTES_SERVICOS = r.services || PACOTES_SERVICOS;
   renderPacotesVendidos(r.packages || []);
   renderPacotesDefs();
+  const categorias = $('pacote-def-categorias');
+  if (categorias) {
+    categorias.innerHTML = '';
+    [...new Set(PACOTES_DEFS.map((d) => d.categoria).filter(Boolean))].forEach((categoria) => {
+      const o = document.createElement('option'); o.value = categoria; categorias.appendChild(o);
+    });
+  }
+  // Formulário do editor: monta a primeira visita só na primeira vez,
+  // para não apagar o que ela estiver editando ao recarregar a aba.
+  if ($('pacote-def-composicao') && !$('pacote-def-composicao').children.length) limparFormPacoteDef();
+  if (editandoPacoteDef && !PACOTES_DEFS.some((d) => d.id === editandoPacoteDef.id)) limparFormPacoteDef();
   const sel = $('pacote-manual-def');
   if (sel) {
     const atual = sel.value;
@@ -1003,6 +1015,8 @@ function renderPacotesVendidos(pacotes) {
       row.append(rot, val); linhas.appendChild(row);
     };
     addLinha('Pacote', pacote.nome + ' — ' + BRL(pacote.preco) + ' (de ' + BRL(pacote.precoDe) + ')');
+    if ((pacote.linhasResumo && pacote.linhasResumo.length) || pacote.conteudo)
+      addLinha('Conteúdo', (pacote.linhasResumo && pacote.linhasResumo.length) ? pacote.linhasResumo.join(' · ') : pacote.conteudo);
     addLinha('Situação', (statusTxt[pacote.status] || pacote.status) + ' · validade até ' + fmtDataBR(pacote.validadeFim));
     addLinha('Próxima sessão', proxima ? (proxima.rotulo ? proxima.rotulo + ' — ' : '') + fmtDataBR(proxima.data) + ' às ' + proxima.hora + ' — ' + proxima.servico : 'Nenhuma sessão futura agendada');
     addLinha('Sessões restantes', pacote.sessoes.map((x) => x.servicoNome + ': ' + x.restantes + ' de ' + x.quantidade).join(' · '));
@@ -1048,34 +1062,234 @@ function renderPacotesVendidos(pacotes) {
     box.appendChild(card);
   });
 }
+let PACOTES_SERVICOS = [];
+let editandoPacoteDef = null;
+const nomeServicoPacote = (id) => { const sv = PACOTES_SERVICOS.find((x) => x.id === id); return sv ? sv.nome : id; };
+// Mesmo resumo curto do cartão da cliente, gerado da composição:
+// "2 manutenções + nail art (mão)", "2 esmaltações em gel (pé)"...
+const ROTULOS_RESUMO_ADMIN = {
+  'along-nailart': ['aplicação de alongamento + nail art (mão)', 'aplicações de alongamento + nail art (mão)'],
+  'along-simples': ['aplicação de alongamento simples (mão)', 'aplicações de alongamento simples (mão)'],
+  'blindagem': ['sessão de blindagem (mão)', 'sessões de blindagem (mão)'],
+  'esmalte-gel': ['esmaltação em gel (mão)', 'esmaltações em gel (mão)'],
+  'esmalte-gel-pe': ['esmaltação em gel (pé)', 'esmaltações em gel (pé)'],
+  'manut-nailart': ['manutenção + nail art (mão)', 'manutenções + nail art (mão)'],
+  'manut-simples': ['manutenção simples (mão)', 'manutenções simples (mão)'],
+  'remocao-gel': ['remoção de esmaltação em gel (mão)', 'remoções de esmaltação em gel (mão)'],
+  'remocao-along': ['remoção de alongamento (mão)', 'remoções de alongamento (mão)'],
+};
+function linhasResumoComposicao(composicao) {
+  const ordem = [], porId = {};
+  (composicao || []).forEach((linha) => (linha.servicoIds || []).forEach((id) => {
+    if (!porId[id]) { porId[id] = 0; ordem.push(id); }
+    porId[id] += Math.max(1, Math.floor(Number(linha.quantidade)) || 1);
+  }));
+  return ordem.map((id) => {
+    const q = porId[id];
+    const rotulo = ROTULOS_RESUMO_ADMIN[id];
+    if (rotulo) return q + ' ' + rotulo[q > 1 ? 1 : 0];
+    let nome = nomeServicoPacote(id).replace(/\s*[—–-]\s*Pé$/i, ' (pé)').replace(/\s*[—–-]\s*Mão$/i, ' (mão)');
+    nome = nome.charAt(0).toLowerCase() + nome.slice(1);
+    return q + '× ' + nome;
+  });
+}
+function lerComposicaoPacote() {
+  return [...document.querySelectorAll('#pacote-def-composicao .pacote-visita-linha')].map((linha) => ({
+    rotulo: linha.querySelector('.pacote-visita-rotulo').value.trim(),
+    quantidade: Number(linha.querySelector('.pacote-visita-qtd').value),
+    servicoIds: [...linha.querySelectorAll('input[type="checkbox"]:checked')].map((c) => c.value),
+  }));
+}
+function somaAvulsosPacote(composicao) {
+  return (composicao || []).reduce((total, linha) => total
+    + (linha.servicoIds || []).reduce((t, id) => {
+      const sv = PACOTES_SERVICOS.find((x) => x.id === id);
+      return t + (sv ? sv.preco : 0) * Math.max(1, Math.floor(Number(linha.quantidade)) || 1);
+    }, 0), 0);
+}
+function atualizarResumoPacoteDef() {
+  const el = $('pacote-def-resumo'); if (!el) return;
+  const composicao = lerComposicaoPacote();
+  const totalVisitas = composicao.reduce((t, l) => t + (Math.max(1, Math.floor(Number(l.quantidade)) || 1)), 0);
+  const linhas = linhasResumoComposicao(composicao);
+  const soma = somaAvulsosPacote(composicao);
+  el.textContent = linhas.length
+    ? 'No cartão da cliente aparece: ' + linhas.join(' · ') + ' — ' + totalVisitas + ' visita(s) para agendar. Soma das sessões avulsas: ' + BRL(soma) + '.'
+    : 'Marque o(s) procedimento(s) de cada visita para ver como o cartão da cliente fica.';
+}
+function montarLinhaVisitaPacote(linha) {
+  const box = $('pacote-def-composicao'); if (!box) return;
+  const dados = linha || { rotulo: 'Sessão', quantidade: 1, servicoIds: [] };
+  const div = document.createElement('div');
+  div.className = 'pacote-visita-linha';
+  const topo = document.createElement('div');
+  topo.className = 'pacote-visita-topo';
+  const rotulo = document.createElement('input');
+  rotulo.className = 'pacote-visita-rotulo'; rotulo.placeholder = 'Nome da visita (ex.: Manutenção + pé)';
+  rotulo.value = dados.rotulo || '';
+  const qtd = document.createElement('input');
+  qtd.className = 'pacote-visita-qtd'; qtd.type = 'number'; qtd.min = '1'; qtd.max = '12'; qtd.step = '1';
+  qtd.value = dados.quantidade || 1; qtd.title = 'Quantidade de visitas iguais a esta';
+  const qtdLabel = document.createElement('label');
+  qtdLabel.className = 'pacote-visita-qtd-label'; qtdLabel.textContent = 'Quantidade de visitas';
+  const subir = document.createElement('button'); subir.type = 'button'; subir.className = 'sec'; subir.textContent = '↑';
+  subir.title = 'Mover esta visita para cima (a ordem é a ordem de agendamento)';
+  subir.onclick = () => { if (div.previousElementSibling) box.insertBefore(div, div.previousElementSibling); };
+  const descer = document.createElement('button'); descer.type = 'button'; descer.className = 'sec'; descer.textContent = '↓';
+  descer.title = 'Mover esta visita para baixo';
+  descer.onclick = () => { if (div.nextElementSibling) box.insertBefore(div.nextElementSibling, div); };
+  const remover = document.createElement('button'); remover.type = 'button'; remover.className = 'sec'; remover.textContent = 'Remover visita';
+  remover.onclick = () => { div.remove(); atualizarResumoPacoteDef(); };
+  topo.append(rotulo, qtdLabel, qtd, subir, descer, remover);
+  div.appendChild(topo);
+  const procedimentos = document.createElement('div');
+  procedimentos.className = 'pacote-visita-procedimentos';
+  const titulo = document.createElement('span');
+  titulo.className = 'pacote-visita-proc-titulo';
+  titulo.textContent = 'Procedimento(s) desta visita (marque mão + pé para visita de 3h30):';
+  procedimentos.appendChild(titulo);
+  PACOTES_SERVICOS.forEach((sv) => {
+    const label = document.createElement('label');
+    label.className = 'pacote-visita-proc';
+    const check = document.createElement('input');
+    check.type = 'checkbox'; check.value = sv.id; check.style.width = 'auto';
+    check.checked = (dados.servicoIds || []).includes(sv.id);
+    check.onchange = atualizarResumoPacoteDef;
+    label.append(check, document.createTextNode(' ' + sv.nome + ' — ' + BRL(sv.preco) + (sv.ativo ? '' : ' (desativado)')));
+    procedimentos.appendChild(label);
+  });
+  div.appendChild(procedimentos);
+  rotulo.oninput = atualizarResumoPacoteDef;
+  qtd.oninput = atualizarResumoPacoteDef;
+  box.appendChild(div);
+  atualizarResumoPacoteDef();
+}
+function limparFormPacoteDef() {
+  editandoPacoteDef = null;
+  $('pacote-def-nome').value = ''; $('pacote-def-categoria').value = ''; $('pacote-def-conteudo').value = '';
+  $('pacote-def-preco-de').value = ''; $('pacote-def-preco').value = '';
+  $('pacote-def-validade').value = '40'; $('pacote-def-espacamento').value = '';
+  $('pacote-def-ativo').value = 'true';
+  $('pacote-def-composicao').innerHTML = '';
+  montarLinhaVisitaPacote({ rotulo: 'Sessão', quantidade: 2, servicoIds: [] });
+  $('pacote-def-form-titulo').textContent = 'Novo pacote mensal';
+  $('pacote-def-salvar').textContent = 'Salvar pacote';
+  $('pacote-def-cancelar').classList.add('hidden');
+}
+function preencherFormPacoteDef(def) {
+  editandoPacoteDef = def;
+  $('pacote-def-nome').value = def.nome || '';
+  $('pacote-def-categoria').value = def.categoria || '';
+  $('pacote-def-conteudo').value = def.conteudo || '';
+  $('pacote-def-preco-de').value = def.precoDe;
+  $('pacote-def-preco').value = def.preco;
+  $('pacote-def-validade').value = def.validadeDias || 40;
+  $('pacote-def-espacamento').value = def.espacamentoMinDias != null ? def.espacamentoMinDias : '';
+  $('pacote-def-ativo').value = String(!!def.ativo);
+  $('pacote-def-composicao').innerHTML = '';
+  (def.composicao && def.composicao.length ? def.composicao : [{ rotulo: 'Sessão', quantidade: 1, servicoIds: [] }])
+    .forEach((linha) => montarLinhaVisitaPacote(linha));
+  $('pacote-def-form-titulo').textContent = 'Editar pacote: ' + def.nome;
+  $('pacote-def-salvar').textContent = 'Salvar alteração';
+  $('pacote-def-cancelar').classList.remove('hidden');
+  $('pacote-def-msg').textContent = '';
+  $('pacote-def-form-titulo').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  $('pacote-def-nome').focus();
+}
 function renderPacotesDefs() {
   const box = $('lista-pacotes-defs'); if (!box) return;
   box.innerHTML = '';
+  const novo = document.createElement('button');
+  novo.type = 'button'; novo.textContent = '+ Novo pacote mensal';
+  novo.onclick = () => { limparFormPacoteDef(); $('pacote-def-msg').textContent = ''; $('pacote-def-form-titulo').scrollIntoView({ behavior: 'smooth', block: 'start' }); $('pacote-def-nome').focus(); };
+  box.appendChild(novo);
+  if (!PACOTES_DEFS.length) {
+    const vazio = document.createElement('p');
+    vazio.className = 'step-sub';
+    vazio.textContent = 'Nenhum pacote à venda no momento. Crie um no formulário abaixo.';
+    box.appendChild(vazio);
+  }
   PACOTES_DEFS.forEach((def) => {
-    const card = document.createElement('div'); card.className = 'agenda-card';
-    const titulo = document.createElement('b'); titulo.textContent = def.nome;
-    const conteudo = document.createElement('div'); conteudo.textContent = def.conteudo;
-    const linha = document.createElement('div');
-    linha.innerHTML = 'De <input type="number" min="1" step="0.01" style="width:110px"> por <input type="number" min="1" step="0.01" style="width:110px"> ';
-    const [inputDe, inputPor] = linha.querySelectorAll('input');
-    inputDe.value = def.precoDe; inputPor.value = def.preco;
-    const ativo = document.createElement('select');
-    ativo.innerHTML = '<option value="true">Ativo — à venda no site</option><option value="false">Desativado — fora do site</option>';
-    ativo.value = String(!!def.ativo);
-    const salvar = document.createElement('button'); salvar.className = 'sec'; salvar.textContent = 'Salvar';
-    const msg = document.createElement('span');
-    salvar.onclick = async () => {
-      const r = await admin('package-def-save', { id: def.id, precoDe: Number(inputDe.value), preco: Number(inputPor.value), ativo: ativo.value === 'true' });
-      msg.textContent = r.ok ? ' Salvo! 💛' : ' ' + (r.error || 'Erro ao salvar.');
+    const card = document.createElement('div'); card.className = 'agenda-card pacote-def-card' + (def.ativo ? '' : ' inativo');
+    const head = document.createElement('div'); head.className = 'agenda-card-head';
+    const titulo = document.createElement('span'); titulo.className = 'agenda-card-name'; titulo.textContent = def.nome;
+    const selos = document.createElement('span'); selos.className = 'agenda-card-badges';
+    const seloCategoria = document.createElement('span'); seloCategoria.className = 'badge oliva'; seloCategoria.textContent = def.categoria;
+    const seloAtivo = document.createElement('span');
+    seloAtivo.className = 'badge ' + (def.ativo ? 'verde' : 'verm');
+    seloAtivo.textContent = def.ativo ? 'Ativo — à venda' : 'Desativado';
+    selos.append(seloCategoria, seloAtivo);
+    head.append(titulo, selos); card.appendChild(head);
+    if (def.conteudo) {
+      const conteudo = document.createElement('div'); conteudo.className = 'pacote-def-conteudo'; conteudo.textContent = def.conteudo;
+      card.appendChild(conteudo);
+    }
+    const linhas = document.createElement('ul'); linhas.className = 'pacote-linhas-resumo';
+    (def.linhasResumo && def.linhasResumo.length ? def.linhasResumo : linhasResumoComposicao(def.composicao)).forEach((linha) => {
+      const li = document.createElement('li'); li.textContent = linha; linhas.appendChild(li);
+    });
+    card.appendChild(linhas);
+    const visitas = document.createElement('div'); visitas.className = 'pacote-def-visitas';
+    visitas.textContent = def.totalVisitas + ' visita(s) para agendar: '
+      + (def.visitas || []).map((v) => v.rotulo + (v.duracaoMin > 120 ? ' (3h30)' : '')).join(' · ')
+      + ' · validade de ' + def.validadeDias + ' dias · sessões a partir de ' + def.espacamentoMinDias + ' dias uma da outra';
+    card.appendChild(visitas);
+    const precos = document.createElement('div'); precos.className = 'pacote-def-precos';
+    const de = document.createElement('span'); de.className = 'pacote-preco-de'; de.textContent = 'De ' + BRL(def.precoDe);
+    const por = document.createElement('span'); por.className = 'pacote-preco-atual'; por.textContent = 'por ' + BRL(def.preco);
+    precos.append(de, document.createTextNode(' '), por);
+    if (def.economia > 0) {
+      const economia = document.createElement('span'); economia.className = 'pacote-economia';
+      economia.innerHTML = 'Horário garantido &middot; economiza <strong>' + BRL(def.economia) + '</strong>';
+      precos.appendChild(economia);
+    }
+    card.appendChild(precos);
+    const inativos = (def.sessoes || []).filter((s) => {
+      const sv = PACOTES_SERVICOS.find((x) => x.id === s.servicoId);
+      return sv && !sv.ativo;
+    });
+    if (inativos.length) {
+      const aviso = document.createElement('p'); aviso.className = 'pacote-def-aviso';
+      aviso.textContent = '⚠️ Este pacote usa procedimento desativado (' + inativos.map((s) => s.servicoNome).join(', ') + '), então ele não aparece para as clientes até você ajustar a composição ou reativar o procedimento.';
+      card.appendChild(aviso);
+    }
+    const acoes = document.createElement('div'); acoes.className = 'agenda-card-actions';
+    const editar = document.createElement('button'); editar.type = 'button'; editar.className = 'sec'; editar.textContent = 'Editar';
+    editar.onclick = () => preencherFormPacoteDef(def);
+    const duplicar = document.createElement('button'); duplicar.type = 'button'; duplicar.className = 'sec'; duplicar.textContent = 'Duplicar';
+    duplicar.onclick = async () => {
+      const r = await admin('package-def-duplicate', { id: def.id });
+      $('pacote-def-msg').textContent = r.ok
+        ? ' Pacote duplicado como "' + (r.definition ? r.definition.nome : def.nome + ' (cópia)') + '", desativado. Edite e ative quando estiver pronto. 💛'
+        : ' ' + (r.error || 'Não foi possível duplicar.');
       if (r.ok) loadPacotes();
     };
-    card.append(titulo, conteudo, linha, ativo, salvar, msg);
+    const alternar = document.createElement('button'); alternar.type = 'button'; alternar.className = 'sec';
+    alternar.textContent = def.ativo ? 'Desativar' : 'Ativar';
+    alternar.onclick = async () => {
+      const r = await admin('package-def-save', { id: def.id, nome: def.nome, categoria: def.categoria, conteudo: def.conteudo,
+        precoDe: def.precoDe, preco: def.preco, validadeDias: def.validadeDias, espacamentoMinDias: def.espacamentoMinDias,
+        composicao: def.composicao, ativo: !def.ativo });
+      $('pacote-def-msg').textContent = r.ok
+        ? (def.ativo ? ' Pacote "' + def.nome + '" desativado: saiu do site das clientes.' : ' Pacote "' + def.nome + '" ativo de novo no site. 💛')
+        : ' ' + (r.error || 'Não foi possível salvar.');
+      if (r.ok) loadPacotes();
+    };
+    const remover = document.createElement('button'); remover.type = 'button'; remover.className = 'sec'; remover.textContent = 'Remover';
+    remover.onclick = async () => {
+      if (!confirm('Remover o pacote "' + def.nome + '" da venda? Ele some do site das clientes. Quem já comprou continua com o pacote dela normalmente, sem perder nenhuma sessão.')) return;
+      const r = await admin('package-def-delete', { id: def.id });
+      $('pacote-def-msg').textContent = r.ok ? ' Pacote "' + def.nome + '" removido da venda.' : ' ' + (r.error || 'Não foi possível remover.');
+      if (r.ok) { if (editandoPacoteDef && editandoPacoteDef.id === def.id) limparFormPacoteDef(); loadPacotes(); }
+    };
+    acoes.append(editar, duplicar, alternar, remover);
+    card.appendChild(acoes);
     box.appendChild(card);
   });
 }
 function wirePacotes() {
-  const btn = $('pacote-manual-salvar'); if (!btn) return;
-  btn.onclick = async () => {
+  const btn = $('pacote-manual-salvar');
+  if (btn) btn.onclick = async () => {
     const msg = $('pacote-manual-msg');
     const r = await admin('package-create', {
       pacoteDefId: $('pacote-manual-def').value, nome: $('pacote-manual-nome').value,
@@ -1087,6 +1301,45 @@ function wirePacotes() {
     msg.textContent = ' Pacote cadastrado! 💛 Os créditos já valem para ela agendar.';
     $('pacote-manual-nome').value = ''; $('pacote-manual-whats').value = ''; $('pacote-manual-nasc').value = '';
     loadPacotes(); loadClientes();
+  };
+  if ($('pacote-def-add-visita')) $('pacote-def-add-visita').onclick = () => montarLinhaVisitaPacote({ rotulo: 'Sessão', quantidade: 1, servicoIds: [] });
+  if ($('pacote-def-usar-soma')) $('pacote-def-usar-soma').onclick = () => {
+    const soma = somaAvulsosPacote(lerComposicaoPacote());
+    if (soma > 0) { $('pacote-def-preco-de').value = soma; $('pacote-def-msg').textContent = ' Valor anterior preenchido com a soma das sessões avulsas: ' + BRL(soma) + '.'; }
+    else $('pacote-def-msg').textContent = ' Marque os procedimentos da composição primeiro.';
+  };
+  if ($('pacote-def-cancelar')) $('pacote-def-cancelar').onclick = () => { limparFormPacoteDef(); $('pacote-def-msg').textContent = ''; };
+  if ($('pacote-def-salvar')) $('pacote-def-salvar').onclick = async () => {
+    const msg = $('pacote-def-msg');
+    const nome = $('pacote-def-nome').value.trim();
+    const composicao = lerComposicaoPacote();
+    if (nome.length < 3) return (msg.textContent = ' Dê um nome para o pacote, por exemplo "Pacote Blindagem + Pé".');
+    if (!composicao.length || composicao.some((l) => !l.servicoIds.length))
+      return (msg.textContent = ' Monte a composição: cada visita precisa de pelo menos um procedimento marcado.');
+    if (composicao.some((l) => !(l.quantidade >= 1 && l.quantidade <= 12)))
+      return (msg.textContent = ' A quantidade de visitas de cada linha precisa ser de 1 a 12.');
+    const precoDe = Number($('pacote-def-preco-de').value), preco = Number($('pacote-def-preco').value);
+    if (!(precoDe > 0) || !(preco > 0)) return (msg.textContent = ' Informe o valor anterior (de) e o valor atual do pacote.');
+    if (precoDe < preco) return (msg.textContent = ' O valor anterior (de) não pode ser menor que o valor atual.');
+    const salvar = $('pacote-def-salvar');
+    salvar.disabled = true;
+    try {
+      const r = await admin('package-def-save', {
+        id: editandoPacoteDef ? editandoPacoteDef.id : '',
+        nome,
+        categoria: $('pacote-def-categoria').value.trim(),
+        conteudo: $('pacote-def-conteudo').value.trim(),
+        precoDe, preco,
+        validadeDias: Number($('pacote-def-validade').value) || 40,
+        espacamentoMinDias: $('pacote-def-espacamento').value === '' ? '' : Number($('pacote-def-espacamento').value),
+        ativo: $('pacote-def-ativo').value === 'true',
+        composicao,
+      });
+      if (!r.ok) { msg.textContent = ' ' + (r.error || 'Não foi possível salvar o pacote.'); return; }
+      msg.textContent = ' Pacote "' + nome + '" salvo! 💛 Já está valendo no site das clientes (quem já comprou mantém o pacote da época da compra).';
+      limparFormPacoteDef();
+      loadPacotes();
+    } finally { salvar.disabled = false; }
   };
 }
 async function loadDashboard() {

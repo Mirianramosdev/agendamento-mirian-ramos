@@ -66,8 +66,8 @@ const DEFAULT_CONFIG = {
   // cupom fica numa chave própria do KV (coupon:uses:<id>) para o
   // incremento ser atômico e o limite de usos nunca passar.
   coupons: '[]',
-  // Pacotes mensais (JSON): definições editáveis na aba Pacotes
-  // (preço, de e ativo). Vazio/ausente = definições padrão abaixo.
+  // Pacotes mensais (JSON): definições completas editáveis na aba
+  // Pacotes mensais. Vazio/ausente = os 10 pacotes padrão abaixo.
   packages: '[]',
 };
 
@@ -476,71 +476,299 @@ function calcularValores(precoOriginal, descontoPercentual, pagamento) {
 // carrega o valor do pacote); sessões de crédito têm preço 0 para não
 // contar duas vezes no dashboard/finanças. As sessões contam para a
 // fidelidade como qualquer agendamento finalizado.
-// Definições (o que está à venda) ficam na config (packages) e a Mirian
-// edita preço/de/ativo na aba Pacotes; o pacote vendido guarda uma
-// cópia (snapshot) do preço e das sessões, então editar a definição
-// nunca muda o pacote de quem já comprou.
-// Pacotes mensais. "visitas" é o que a cliente agenda na compra (todas
-// de uma vez); visita mão+pé tem DOIS procedimentos na mesma visita e
-// dura 3h30 (210 min) — bloqueia todos os horários sobrepostos.
-// "sessoes" são os créditos por procedimento (cancelar uma visita
-// devolve os créditos dela para remarcar dentro da validade).
+// Definições (o que está à venda) ficam na config (packages) e a
+// Mirian edita tudo na aba Pacotes mensais; o pacote vendido guarda
+// uma cópia (snapshot) do nome, preços, sessões e composição, então
+// editar ou remover a definição nunca muda quem já comprou.
+// Pacotes mensais padrão (os 10 de sempre). "composicao" são as
+// linhas de visita que a Mirian monta no editor: cada linha tem
+// rótulo, quantidade de visitas e o(s) procedimento(s) da visita —
+// mão+pé são dois procedimentos na mesma visita e dura 3h30
+// (210 min), bloqueando todos os horários sobrepostos. As visitas
+// expandidas são o que a cliente agenda na compra (todas de uma
+// vez); "sessoes" são os créditos por procedimento derivados da
+// composição (cancelar uma visita devolve os créditos dela).
 const DURACAO_VISITA_SIMPLES = 120; // 1h30–2h (bloco de 2h no calendário)
 const DURACAO_VISITA_MAO_PE = 210; // 3h30 (até ~4h; 18:30 + 3h30 = 22:00)
 const PACOTES_PADRAO = [
-  { id: 'pacote-along-nailart', nome: 'Pacote Alongamento + Nail Art', categoria: 'Alongamento', conteudo: 'Aplicação + 2 manutenções com nail art', precoDe: 450, preco: 399, ativo: true, validadeDias: 40,
-    sessoes: [{ servicoId: 'along-nailart', servicoNome: 'Alongamento + Nail Art', quantidade: 1 }, { servicoId: 'manut-nailart', servicoNome: 'Manutenção + Nail Art', quantidade: 2 }],
-    visitas: [{ rotulo: 'Aplicação', servicoIds: ['along-nailart'] }, { rotulo: '1ª manutenção', servicoIds: ['manut-nailart'] }, { rotulo: '2ª manutenção', servicoIds: ['manut-nailart'] }] },
-  { id: 'pacote-along-simples', nome: 'Pacote Alongamento Simples', categoria: 'Alongamento', conteudo: 'Aplicação + 2 manutenções simples', precoDe: 380, preco: 339, ativo: true, validadeDias: 40,
-    sessoes: [{ servicoId: 'along-simples', servicoNome: 'Alongamento Simples', quantidade: 1 }, { servicoId: 'manut-simples', servicoNome: 'Manutenção Simples', quantidade: 2 }],
-    visitas: [{ rotulo: 'Aplicação', servicoIds: ['along-simples'] }, { rotulo: '1ª manutenção', servicoIds: ['manut-simples'] }, { rotulo: '2ª manutenção', servicoIds: ['manut-simples'] }] },
-  { id: 'pacote-blindagem', nome: 'Pacote Blindagem', categoria: 'Mão', conteudo: '2 sessões de blindagem', precoDe: 160, preco: 144, ativo: true, validadeDias: 40,
-    sessoes: [{ servicoId: 'blindagem', servicoNome: 'Blindagem', quantidade: 2 }],
-    visitas: [{ rotulo: 'Sessão 1', servicoIds: ['blindagem'] }, { rotulo: 'Sessão 2', servicoIds: ['blindagem'] }] },
-  { id: 'pacote-esmalte-gel', nome: 'Pacote Esmaltação em Gel', categoria: 'Mão', conteudo: '2 sessões de esmaltação em gel', precoDe: 120, preco: 108, ativo: true, validadeDias: 40,
-    sessoes: [{ servicoId: 'esmalte-gel', servicoNome: 'Esmaltação em Gel', quantidade: 2 }],
-    visitas: [{ rotulo: 'Sessão 1', servicoIds: ['esmalte-gel'] }, { rotulo: 'Sessão 2', servicoIds: ['esmalte-gel'] }] },
-  { id: 'pacote-esmalte-mao-pe', nome: 'Pacote Esmaltação em Gel — Mão + Pé', categoria: 'Mão + pé', conteudo: '2 visitas: esmaltação mão + pé', precoDe: 240, preco: 216, ativo: true, validadeDias: 40,
-    sessoes: [{ servicoId: 'esmalte-gel', servicoNome: 'Esmaltação em Gel', quantidade: 2 }, { servicoId: 'esmalte-gel-pe', servicoNome: 'Esmaltação em Gel — Pé', quantidade: 2 }],
-    visitas: [{ rotulo: 'Visita 1 (mão + pé)', servicoIds: ['esmalte-gel', 'esmalte-gel-pe'] }, { rotulo: 'Visita 2 (mão + pé)', servicoIds: ['esmalte-gel', 'esmalte-gel-pe'] }] },
-  { id: 'pacote-blindagem-pe', nome: 'Pacote Blindagem + Pé', categoria: 'Mão + pé', conteudo: '2 visitas: blindagem + esmaltação do pé', precoDe: 280, preco: 252, ativo: true, validadeDias: 40,
-    sessoes: [{ servicoId: 'blindagem', servicoNome: 'Blindagem', quantidade: 2 }, { servicoId: 'esmalte-gel-pe', servicoNome: 'Esmaltação em Gel — Pé', quantidade: 2 }],
-    visitas: [{ rotulo: 'Visita 1 (mão + pé)', servicoIds: ['blindagem', 'esmalte-gel-pe'] }, { rotulo: 'Visita 2 (mão + pé)', servicoIds: ['blindagem', 'esmalte-gel-pe'] }] },
-  { id: 'pacote-along-nailart-pe', nome: 'Pacote Alongamento + Nail Art + Pé', categoria: 'Alongamento + pé', conteudo: 'Aplicação + 2 manutenções com pé', precoDe: 570, preco: 513, ativo: true, validadeDias: 40,
-    sessoes: [{ servicoId: 'along-nailart', servicoNome: 'Alongamento + Nail Art', quantidade: 1 }, { servicoId: 'manut-nailart', servicoNome: 'Manutenção + Nail Art', quantidade: 2 }, { servicoId: 'esmalte-gel-pe', servicoNome: 'Esmaltação em Gel — Pé', quantidade: 2 }],
-    visitas: [{ rotulo: 'Aplicação', servicoIds: ['along-nailart'] }, { rotulo: '1ª manutenção + pé', servicoIds: ['manut-nailart', 'esmalte-gel-pe'] }, { rotulo: '2ª manutenção + pé', servicoIds: ['manut-nailart', 'esmalte-gel-pe'] }] },
-  { id: 'pacote-along-simples-pe', nome: 'Pacote Alongamento Simples + Pé', categoria: 'Alongamento + pé', conteudo: 'Aplicação + 2 manutenções com pé', precoDe: 500, preco: 450, ativo: true, validadeDias: 40,
-    sessoes: [{ servicoId: 'along-simples', servicoNome: 'Alongamento Simples', quantidade: 1 }, { servicoId: 'manut-simples', servicoNome: 'Manutenção Simples', quantidade: 2 }, { servicoId: 'esmalte-gel-pe', servicoNome: 'Esmaltação em Gel — Pé', quantidade: 2 }],
-    visitas: [{ rotulo: 'Aplicação', servicoIds: ['along-simples'] }, { rotulo: '1ª manutenção + pé', servicoIds: ['manut-simples', 'esmalte-gel-pe'] }, { rotulo: '2ª manutenção + pé', servicoIds: ['manut-simples', 'esmalte-gel-pe'] }] },
-  { id: 'pacote-manut-nailart-pe', nome: 'Pacote Manutenção + Nail Art + Pé', categoria: 'Manutenção + pé', conteudo: '2 manutenções com nail art + pé', precoDe: 400, preco: 360, ativo: true, validadeDias: 40,
-    sessoes: [{ servicoId: 'manut-nailart', servicoNome: 'Manutenção + Nail Art', quantidade: 2 }, { servicoId: 'esmalte-gel-pe', servicoNome: 'Esmaltação em Gel — Pé', quantidade: 2 }],
-    visitas: [{ rotulo: '1ª manutenção + pé', servicoIds: ['manut-nailart', 'esmalte-gel-pe'] }, { rotulo: '2ª manutenção + pé', servicoIds: ['manut-nailart', 'esmalte-gel-pe'] }] },
-  { id: 'pacote-manut-simples-pe', nome: 'Pacote Manutenção Simples + Pé', categoria: 'Manutenção + pé', conteudo: '2 manutenções simples + pé', precoDe: 360, preco: 324, ativo: true, validadeDias: 40,
-    sessoes: [{ servicoId: 'manut-simples', servicoNome: 'Manutenção Simples', quantidade: 2 }, { servicoId: 'esmalte-gel-pe', servicoNome: 'Esmaltação em Gel — Pé', quantidade: 2 }],
-    visitas: [{ rotulo: '1ª manutenção + pé', servicoIds: ['manut-simples', 'esmalte-gel-pe'] }, { rotulo: '2ª manutenção + pé', servicoIds: ['manut-simples', 'esmalte-gel-pe'] }] },
+  { id: 'pacote-along-nailart', nome: 'Pacote Alongamento + Nail Art', categoria: 'Alongamento', conteudo: 'Aplicação + 2 manutenções com nail art', precoDe: 450, preco: 399, ativo: true, validadeDias: 40, espacamentoMinDias: 10,
+    composicao: [{ rotulo: 'Aplicação', quantidade: 1, servicoIds: ['along-nailart'] }, { rotulo: 'Manutenção', quantidade: 2, servicoIds: ['manut-nailart'] }] },
+  { id: 'pacote-along-simples', nome: 'Pacote Alongamento Simples', categoria: 'Alongamento', conteudo: 'Aplicação + 2 manutenções simples', precoDe: 380, preco: 339, ativo: true, validadeDias: 40, espacamentoMinDias: 10,
+    composicao: [{ rotulo: 'Aplicação', quantidade: 1, servicoIds: ['along-simples'] }, { rotulo: 'Manutenção', quantidade: 2, servicoIds: ['manut-simples'] }] },
+  { id: 'pacote-blindagem', nome: 'Pacote Blindagem', categoria: 'Mão', conteudo: '2 sessões de blindagem', precoDe: 160, preco: 144, ativo: true, validadeDias: 40, espacamentoMinDias: 7,
+    composicao: [{ rotulo: 'Sessão', quantidade: 2, servicoIds: ['blindagem'] }] },
+  { id: 'pacote-esmalte-gel', nome: 'Pacote Esmaltação em Gel', categoria: 'Mão', conteudo: '2 sessões de esmaltação em gel', precoDe: 120, preco: 108, ativo: true, validadeDias: 40, espacamentoMinDias: 7,
+    composicao: [{ rotulo: 'Sessão', quantidade: 2, servicoIds: ['esmalte-gel'] }] },
+  { id: 'pacote-esmalte-mao-pe', nome: 'Pacote Esmaltação em Gel — Mão + Pé', categoria: 'Mão + pé', conteudo: '2 visitas: esmaltação mão + pé', precoDe: 240, preco: 216, ativo: true, validadeDias: 40, espacamentoMinDias: 7,
+    composicao: [{ rotulo: 'Visita (mão + pé)', quantidade: 2, servicoIds: ['esmalte-gel', 'esmalte-gel-pe'] }] },
+  { id: 'pacote-blindagem-pe', nome: 'Pacote Blindagem + Pé', categoria: 'Mão + pé', conteudo: '2 visitas: blindagem + esmaltação do pé', precoDe: 280, preco: 252, ativo: true, validadeDias: 40, espacamentoMinDias: 7,
+    composicao: [{ rotulo: 'Visita (mão + pé)', quantidade: 2, servicoIds: ['blindagem', 'esmalte-gel-pe'] }] },
+  { id: 'pacote-along-nailart-pe', nome: 'Pacote Alongamento + Nail Art + Pé', categoria: 'Alongamento + pé', conteudo: 'Aplicação + 2 manutenções com pé', precoDe: 570, preco: 513, ativo: true, validadeDias: 40, espacamentoMinDias: 10,
+    composicao: [{ rotulo: 'Aplicação', quantidade: 1, servicoIds: ['along-nailart'] }, { rotulo: 'Manutenção + pé', quantidade: 2, servicoIds: ['manut-nailart', 'esmalte-gel-pe'] }] },
+  { id: 'pacote-along-simples-pe', nome: 'Pacote Alongamento Simples + Pé', categoria: 'Alongamento + pé', conteudo: 'Aplicação + 2 manutenções com pé', precoDe: 500, preco: 450, ativo: true, validadeDias: 40, espacamentoMinDias: 10,
+    composicao: [{ rotulo: 'Aplicação', quantidade: 1, servicoIds: ['along-simples'] }, { rotulo: 'Manutenção + pé', quantidade: 2, servicoIds: ['manut-simples', 'esmalte-gel-pe'] }] },
+  { id: 'pacote-manut-nailart-pe', nome: 'Pacote Manutenção + Nail Art + Pé', categoria: 'Manutenção + pé', conteudo: '2 manutenções com nail art + pé', precoDe: 400, preco: 360, ativo: true, validadeDias: 40, espacamentoMinDias: 10,
+    composicao: [{ rotulo: 'Manutenção + pé', quantidade: 2, servicoIds: ['manut-nailart', 'esmalte-gel-pe'] }] },
+  { id: 'pacote-manut-simples-pe', nome: 'Pacote Manutenção Simples + Pé', categoria: 'Manutenção + pé', conteudo: '2 manutenções simples + pé', precoDe: 360, preco: 324, ativo: true, validadeDias: 40, espacamentoMinDias: 10,
+    composicao: [{ rotulo: 'Manutenção + pé', quantidade: 2, servicoIds: ['manut-simples', 'esmalte-gel-pe'] }] },
 ];
 const REGRAS_PACOTE = 'Você já agenda o dia e o horário de todas as sessões na compra do pacote. Pagamento adiantado no Pix ou cartão. Validade de 40 dias a partir da primeira sessão (cobrindo as sessões agendadas). Pacote pessoal e intransferível. Falta sem aviso conta como sessão usada. Cupom de desconto não acumula com pacote. Se acontecer algum imprevisto, fale com a Mirian no WhatsApp para ver a possibilidade de trocar o dia ou o horário de uma sessão. Visita mão + pé dura cerca de 3h30 a 4h.';
-// Definições válidas: as padrão, com preço/de/ativo que a Mirian editou
-// por cima (casando pelo id). Conteúdo/sessões são fixos nesta versão.
+// Definições dos pacotes à venda — autonomia total da Mirian na aba
+// Pacotes mensais: nome, categoria, descrição, composição das visitas
+// (linhas com quantidade + procedimento(s) de cada visita, incluindo
+// mão+pé), valor anterior (de), valor atual, validade, espaçamento
+// mínimo entre sessões e ativo. Ela adiciona, duplica, desativa e
+// remove pacotes; o site da cliente e o agendamento leem tudo daqui.
+//
+// Formato salvo na config (packages): { versao: 2, definicoes: [...] }
+// com a definição COMPLETA de cada pacote — remover um pacote padrão
+// não faz ele voltar, e lista vazia significa nenhum pacote à venda.
+// Compatibilidade: o formato antigo era uma lista só com
+// { id, preco, precoDe, ativo } por cima dos 10 pacotes padrão (ou
+// '[]' = padrão puro); ele continua sendo lido do mesmo jeito até a
+// primeira edição completa, que grava o formato novo sem perder nada.
+// O pacote VENDIDO guarda snapshot (nome, descrição, preços, sessões
+// e composição da época da compra): editar ou remover a definição
+// nunca muda o pacote de quem já comprou.
 function duracaoVisita(servicoIds) { return (servicoIds || []).length > 1 ? DURACAO_VISITA_MAO_PE : DURACAO_VISITA_SIMPLES; }
-function normalizarDefinicoesPacotes(bruto) {
-  const salvo = parseJsonSeguro(bruto, []);
-  const porId = {};
-  if (Array.isArray(salvo)) for (const d of salvo) if (d && d.id) porId[String(d.id)] = d;
-  return PACOTES_PADRAO.map((padrao) => {
-    const editado = porId[padrao.id] || {};
-    const preco = Number(editado.preco) > 0 ? money(editado.preco) : padrao.preco;
-    const precoDe = Number(editado.precoDe) > 0 ? money(editado.precoDe) : padrao.precoDe;
-    return { ...padrao, preco, precoDe, economia: money(Math.max(0, precoDe - preco)),
-      ativo: editado.ativo !== false && editado.ativo !== 'false',
-      visitas: padrao.visitas.map((v) => ({ ...v, duracaoMin: duracaoVisita(v.servicoIds) })),
-      primeiraSessaoServicoId: padrao.visitas[0].servicoIds[0],
-      totalSessoes: padrao.sessoes.reduce((t, x) => t + x.quantidade, 0),
-      totalVisitas: padrao.visitas.length };
+const textoPacote = (v, max) => String(v == null ? '' : v).trim().replace(/\s+/g, ' ').slice(0, max || 120);
+const inteiroPacote = (v, min, max, padrao) => {
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : padrao;
+};
+// Nomes conhecidos dos procedimentos padrão, para montar as sessões
+// mesmo sem consultar a lista de serviços (a normalização é síncrona).
+// Ao salvar pelo editor, o servidor resolve o nome atual de cada
+// procedimento e guarda junto; renomear um procedimento depois não
+// quebra o pacote (o agendamento usa o nome atual do procedimento).
+const NOMES_SERVICOS_PADRAO = {};
+for (const sv of SERVICES_SEED) NOMES_SERVICOS_PADRAO[sv.id] = sv.nome;
+// Linhas curtas do cartão da cliente, geradas da composição, ex.:
+// "2 manutenções + nail art (mão)" / "2 esmaltações em gel (pé)".
+// Procedimento novo que ela criar entra pelo nome dele.
+const ROTULOS_RESUMO_PACOTE = {
+  'along-nailart': ['aplicação de alongamento + nail art (mão)', 'aplicações de alongamento + nail art (mão)'],
+  'along-simples': ['aplicação de alongamento simples (mão)', 'aplicações de alongamento simples (mão)'],
+  'blindagem': ['sessão de blindagem (mão)', 'sessões de blindagem (mão)'],
+  'esmalte-gel': ['esmaltação em gel (mão)', 'esmaltações em gel (mão)'],
+  'esmalte-gel-pe': ['esmaltação em gel (pé)', 'esmaltações em gel (pé)'],
+  'manut-nailart': ['manutenção + nail art (mão)', 'manutenções + nail art (mão)'],
+  'manut-simples': ['manutenção simples (mão)', 'manutenções simples (mão)'],
+  'remocao-gel': ['remoção de esmaltação em gel (mão)', 'remoções de esmaltação em gel (mão)'],
+  'remocao-along': ['remoção de alongamento (mão)', 'remoções de alongamento (mão)'],
+};
+function linhasResumoPacote(sessoes) {
+  return (sessoes || []).map((s) => {
+    const q = Math.max(1, Math.floor(Number(s.quantidade)) || 1);
+    const rotulo = ROTULOS_RESUMO_PACOTE[s.servicoId];
+    if (rotulo) return q + ' ' + rotulo[q > 1 ? 1 : 0];
+    let nome = textoPacote(s.servicoNome || s.servicoId, 80)
+      .replace(/\s*[—–-]\s*Pé$/i, ' (pé)')
+      .replace(/\s*[—–-]\s*Mão$/i, ' (mão)');
+    nome = nome.charAt(0).toLowerCase() + nome.slice(1);
+    return q + '× ' + nome;
   });
 }
+// Composição limpa: linhas { rotulo, quantidade, servicoIds }.
+// Aceita também o formato antigo de visitas já expandidas (cada
+// visita vira uma linha de quantidade 1).
+function normalizarComposicaoPacote(bruto) {
+  const linhasBrutas = Array.isArray(bruto && bruto.composicao) ? bruto.composicao
+    : Array.isArray(bruto && bruto.visitas) ? bruto.visitas.map((v) => ({ rotulo: v && v.rotulo, quantidade: 1, servicoIds: v && v.servicoIds }))
+    : [];
+  const linhas = [];
+  for (const linha of linhasBrutas.slice(0, 12)) {
+    if (!linha || typeof linha !== 'object') continue;
+    const servicoIds = [...new Set((Array.isArray(linha.servicoIds) ? linha.servicoIds : [])
+      .map((id) => String(id || '').trim()).filter(Boolean))].slice(0, 4);
+    if (!servicoIds.length) continue;
+    linhas.push({
+      rotulo: textoPacote(linha.rotulo, 60) || 'Sessão',
+      quantidade: inteiroPacote(linha.quantidade, 1, 12, 1),
+      servicoIds,
+    });
+  }
+  return linhas;
+}
+// Expande a composição nas visitas que a cliente agenda na compra,
+// na ordem, com rótulo numerado quando a linha tem quantidade > 1
+// ("1ª manutenção", "Visita 1 (mão + pé)", "Sessão 2"...). Visita com
+// mais de um procedimento (mão+pé) dura 3h30.
+function expandirComposicaoPacote(composicao) {
+  const visitas = [];
+  for (const linha of composicao || []) {
+    for (let i = 1; i <= linha.quantidade; i++) {
+      let rotulo = linha.rotulo;
+      if (linha.quantidade > 1) {
+        if (/^visita\b/i.test(rotulo)) rotulo = rotulo.replace(/^visita\b/i, 'Visita ' + i);
+        else if (/manuten/i.test(rotulo)) rotulo = i + 'ª ' + rotulo.charAt(0).toLowerCase() + rotulo.slice(1);
+        else rotulo = rotulo + ' ' + i;
+      }
+      visitas.push({ rotulo, servicoIds: [...linha.servicoIds], duracaoMin: duracaoVisita(linha.servicoIds) });
+    }
+  }
+  return visitas;
+}
+// Créditos por procedimento a partir da composição (quantidade total
+// de cada procedimento no pacote), na ordem em que aparecem.
+function sessoesDaComposicao(composicao, nomesPorId) {
+  const ordem = [];
+  const porId = {};
+  for (const linha of composicao || []) {
+    for (const servicoId of linha.servicoIds) {
+      if (!porId[servicoId]) {
+        porId[servicoId] = { servicoId, servicoNome: (nomesPorId && nomesPorId[servicoId]) || NOMES_SERVICOS_PADRAO[servicoId] || servicoId, quantidade: 0 };
+        ordem.push(porId[servicoId]);
+      }
+      porId[servicoId].quantidade += linha.quantidade;
+    }
+  }
+  return ordem;
+}
+function espacamentoPadraoPacote(composicao, servicosPorId) {
+  for (const linha of composicao || []) {
+    for (const servicoId of linha.servicoIds) {
+      const sv = servicosPorId && servicosPorId[servicoId];
+      if ((sv && sv.ehManutencao) || /(^|[-_])(along|manut)/i.test(servicoId)
+        || /alongamento|manuten/i.test((sv && sv.nome) || NOMES_SERVICOS_PADRAO[servicoId] || '')) return 10;
+    }
+  }
+  return 7;
+}
+// Uma definição completa e pronta para uso (site, agendamento, admin):
+// campos limpos + visitas expandidas, sessões, linhas do cartão e
+// totais derivados da composição. `base` é o pacote padrão de mesmo
+// id, para preencher o que faltar numa definição salva antiga.
+function normalizarDefinicaoPacote(bruto, base) {
+  const d = bruto && typeof bruto === 'object' ? bruto : {};
+  const b = base || {};
+  const composicao = normalizarComposicaoPacote(d.composicao || d.visitas ? d : b);
+  if (!composicao.length) return null;
+  const nomesSalvos = {};
+  if (Array.isArray(d.sessoes)) for (const s of d.sessoes) if (s && s.servicoId && s.servicoNome) nomesSalvos[String(s.servicoId)] = textoPacote(s.servicoNome, 80);
+  const sessoes = sessoesDaComposicao(composicao, nomesSalvos);
+  const visitas = expandirComposicaoPacote(composicao);
+  const preco = Number(d.preco) > 0 ? money(d.preco) : (Number(b.preco) > 0 ? money(b.preco) : 0);
+  const precoDe = Number(d.precoDe) > 0 ? money(d.precoDe) : (Number(b.precoDe) > 0 ? money(b.precoDe) : preco);
+  const linhasResumo = linhasResumoPacote(sessoes);
+  return {
+    id: textoPacote(d.id || b.id, 80),
+    nome: textoPacote(d.nome, 80) || textoPacote(b.nome, 80) || 'Pacote mensal',
+    categoria: textoPacote(d.categoria, 40) || textoPacote(b.categoria, 40) || 'Pacotes',
+    conteudo: textoPacote(d.conteudo, 160) || textoPacote(b.conteudo, 160) || linhasResumo.join(' + '),
+    preco, precoDe, economia: money(Math.max(0, precoDe - preco)),
+    ativo: d.ativo !== false && d.ativo !== 'false',
+    validadeDias: inteiroPacote(d.validadeDias != null ? d.validadeDias : b.validadeDias, 7, 365, 40),
+    espacamentoMinDias: d.espacamentoMinDias != null && d.espacamentoMinDias !== ''
+      ? inteiroPacote(d.espacamentoMinDias, 0, 60, espacamentoPadraoPacote(composicao))
+      : (b.espacamentoMinDias != null ? inteiroPacote(b.espacamentoMinDias, 0, 60, 7) : espacamentoPadraoPacote(composicao)),
+    composicao, sessoes, visitas, linhasResumo,
+    primeiraSessaoServicoId: visitas[0].servicoIds[0],
+    totalSessoes: sessoes.reduce((t, x) => t + x.quantidade, 0),
+    totalVisitas: visitas.length,
+  };
+}
+const ehDefinicaoCompletaPacote = (d) => !!(d && typeof d === 'object'
+  && (Array.isArray(d.composicao) || Array.isArray(d.visitas) || d.nome || d.categoria || d.conteudo));
+function normalizarDefinicoesPacotes(bruto) {
+  const salvo = parseJsonSeguro(bruto, []);
+  const padraoPorId = {};
+  for (const p of PACOTES_PADRAO) padraoPorId[p.id] = p;
+  // Formato novo: lista completa e definitiva (pode ser vazia).
+  const listaCompleta = salvo && !Array.isArray(salvo) && Array.isArray(salvo.definicoes) ? salvo.definicoes
+    : Array.isArray(salvo) && salvo.some(ehDefinicaoCompletaPacote) ? salvo
+    : null;
+  if (listaCompleta) {
+    const vistos = new Set();
+    const out = [];
+    for (const d of listaCompleta) {
+      const def = normalizarDefinicaoPacote(d, d && padraoPorId[String(d.id || '')]);
+      if (!def || !def.id || vistos.has(def.id)) continue;
+      vistos.add(def.id);
+      out.push(def);
+    }
+    return out;
+  }
+  // Formato antigo: só preço/de/ativo por cima dos 10 padrão.
+  const porId = {};
+  if (Array.isArray(salvo)) for (const d of salvo) if (d && d.id) porId[String(d.id)] = d;
+  return PACOTES_PADRAO.map((padrao) => normalizarDefinicaoPacote({ ...padrao, ...(porId[padrao.id] || {}), id: padrao.id }, padrao));
+}
+// Grava a lista completa (formato novo). Só os campos da definição —
+// derivados (visitas, sessões, linhas) são recalculados na leitura,
+// exceto o nome dos procedimentos, guardado para o cartão e para o
+// snapshot de quem comprar.
 async function salvarDefinicoesPacotes(defs) {
-  await setConfig('packages', JSON.stringify(defs.map((d) => ({ id: d.id, preco: d.preco, precoDe: d.precoDe, ativo: d.ativo }))));
+  const definicoes = (defs || []).map((d) => {
+    const def = normalizarDefinicaoPacote(d);
+    if (!def) return null;
+    return { id: def.id, nome: def.nome, categoria: def.categoria, conteudo: def.conteudo,
+      preco: def.preco, precoDe: def.precoDe, ativo: def.ativo,
+      validadeDias: def.validadeDias, espacamentoMinDias: def.espacamentoMinDias,
+      composicao: def.composicao, sessoes: def.sessoes };
+  }).filter(Boolean);
+  await setConfig('packages', JSON.stringify({ versao: 2, definicoes }));
+  return definicoes;
+}
+// Validação estrita do que a Mirian salva no editor de pacotes:
+// nome, valores e composição precisam fazer sentido, e todo
+// procedimento da composição precisa existir. O preço NUNCA vem da
+// cliente — quem compra paga o que está salvo aqui, conferido no
+// servidor na hora da reserva.
+function validarDefinicaoPacoteInput(body, servicos) {
+  const b = body && typeof body === 'object' ? body : {};
+  const nome = textoPacote(b.nome, 80);
+  if (nome.length < 3) return { ok: false, error: 'Dê um nome para o pacote, por exemplo "Pacote Blindagem + Pé".' };
+  const categoria = textoPacote(b.categoria, 40) || 'Pacotes';
+  const conteudo = textoPacote(b.conteudo, 160);
+  const preco = money(b.preco), precoDe = money(b.precoDe);
+  if (!(preco > 0) || preco > 100000) return { ok: false, error: 'Informe o valor atual do pacote, maior que zero.' };
+  if (!(precoDe > 0) || precoDe > 100000) return { ok: false, error: 'Informe o valor anterior (de) do pacote, maior que zero.' };
+  if (precoDe < preco) return { ok: false, error: 'O valor anterior (de) não pode ser menor que o valor atual do pacote.' };
+  const linhasBrutas = Array.isArray(b.composicao) ? b.composicao : [];
+  if (!linhasBrutas.length) return { ok: false, error: 'Monte a composição do pacote: adicione pelo menos uma visita com o procedimento dela.' };
+  if (linhasBrutas.length > 12) return { ok: false, error: 'O pacote tem linhas de visita demais. Junte visitas iguais usando a quantidade.' };
+  const servicosPorId = {};
+  for (const sv of servicos || []) servicosPorId[sv.id] = sv;
+  const composicao = [];
+  let totalVisitas = 0;
+  for (let i = 0; i < linhasBrutas.length; i++) {
+    const linha = linhasBrutas[i] || {};
+    const servicoIds = [...new Set((Array.isArray(linha.servicoIds) ? linha.servicoIds : [])
+      .map((id) => String(id || '').trim()).filter(Boolean))];
+    if (!servicoIds.length)
+      return { ok: false, error: 'Na visita ' + (i + 1) + ' da composição, marque pelo menos um procedimento.' };
+    if (servicoIds.length > 4)
+      return { ok: false, error: 'Na visita ' + (i + 1) + ', marque no máximo 4 procedimentos por visita.' };
+    for (const servicoId of servicoIds) {
+      if (!servicosPorId[servicoId])
+        return { ok: false, error: 'Um procedimento da visita ' + (i + 1) + ' não existe mais. Confira a composição do pacote.' };
+    }
+    const quantidade = Math.floor(Number(linha.quantidade));
+    if (!(quantidade >= 1 && quantidade <= 12))
+      return { ok: false, error: 'Na visita ' + (i + 1) + ', a quantidade de visitas precisa ser de 1 a 12.' };
+    totalVisitas += quantidade;
+    composicao.push({ rotulo: textoPacote(linha.rotulo, 60) || 'Sessão', quantidade, servicoIds });
+  }
+  if (totalVisitas > 24) return { ok: false, error: 'O pacote ficou com visitas demais (' + totalVisitas + '). O máximo é 24 visitas por pacote.' };
+  const validadeDias = b.validadeDias == null || b.validadeDias === '' ? 40 : Math.floor(Number(b.validadeDias));
+  if (!(validadeDias >= 7 && validadeDias <= 365))
+    return { ok: false, error: 'A validade do pacote precisa ser de 7 a 365 dias.' };
+  const espacamentoMinDias = b.espacamentoMinDias == null || b.espacamentoMinDias === ''
+    ? espacamentoPadraoPacote(composicao, servicosPorId)
+    : Math.floor(Number(b.espacamentoMinDias));
+  if (!(espacamentoMinDias >= 0 && espacamentoMinDias <= 60))
+    return { ok: false, error: 'Os dias mínimos entre uma sessão e outra precisam ser de 0 a 60.' };
+  const nomesPorId = {};
+  for (const sv of servicos || []) nomesPorId[sv.id] = sv.nome;
+  const sessoes = sessoesDaComposicao(composicao, nomesPorId);
+  return { ok: true, definicao: {
+    nome, categoria,
+    conteudo: conteudo || linhasResumoPacote(sessoes).join(' + '),
+    preco, precoDe,
+    ativo: b.ativo !== false && b.ativo !== 'false',
+    validadeDias, espacamentoMinDias, composicao, sessoes,
+  } };
 }
 const minutosDoHorario = (hora) => { const p = String(hora).split(':'); return Number(p[0]) * 60 + Number(p[1] || 0); };
 const horarioDeMinutos = (min) => String(Math.floor(min / 60)).padStart(2, '0') + ':' + String(min % 60).padStart(2, '0');
@@ -571,7 +799,7 @@ function validarSessoesPacote(def, entrada) {
   const esperadas = sessoesEsperadasPacote(def);
   if (!Array.isArray(entrada) || entrada.length !== esperadas.length)
     return { ok: false, error: 'Escolha o dia e o horário de todas as ' + esperadas.length + ' sessões do pacote para continuar.' };
-  const minimo = /along|manut/.test(def.id) ? 10 : 7;
+  const minimo = def.espacamentoMinDias != null ? def.espacamentoMinDias : (/along|manut/.test(def.id) ? 10 : 7);
   const sessoes = [];
   const slots = new Set();
   for (let i = 0; i < esperadas.length; i++) {
@@ -588,7 +816,7 @@ function validarSessoesPacote(def, entrada) {
     if (i > 0) {
       const diff = diasEntre(sessoes[i - 1].data, data);
       if (diff < minimo)
-        return { ok: false, error: 'A sessão "' + esperadas[i].rotulo + '" precisa ser pelo menos ' + minimo + ' dias depois da anterior' + (/along|manut/.test(def.id) ? ' (o ideal da manutenção é de 15 a 20 dias)' : '') + '. Escolha um dia mais para frente.' };
+        return { ok: false, error: 'A sessão "' + esperadas[i].rotulo + '" precisa ser pelo menos ' + minimo + ' dias depois da anterior' + (minimo >= 10 ? ' (o ideal da manutenção é de 15 a 20 dias)' : '') + '. Escolha um dia mais para frente.' };
     }
     sessoes.push({ ...esperadas[i], data, hora });
   }
@@ -649,7 +877,9 @@ async function listPackages() {
 async function criarPacoteVendido(def, dados) {
   const inicio = DATA_RE.test(String(dados.validadeInicio || '')) ? String(dados.validadeInicio) : cuiabaTodayStr();
   const pacote = {
-    id: uid(), pacoteDefId: def.id, nome: def.nome, conteudo: def.conteudo,
+    id: uid(), pacoteDefId: def.id, nome: def.nome, categoria: def.categoria || '', conteudo: def.conteudo,
+    composicao: (def.composicao || []).map((linha) => ({ ...linha, servicoIds: [...linha.servicoIds] })),
+    linhasResumo: [...(def.linhasResumo || [])],
     preco: def.preco, precoDe: def.precoDe, economia: def.economia,
     sessoes: def.sessoes.map((s) => ({ ...s })),
     clienteNome: dados.nome, whatsapp: normPhone(dados.whatsapp), nascimento: dados.nascimento,
@@ -1365,4 +1595,4 @@ function originFromReq(req) {
   return host ? proto + '://' + host : 'https://agendamento-mirian-ramos.vercel.app';
 }
 
-module.exports = { kv, DEFAULT_CONFIG, DEFAULT_SCHEDULE, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, cuiabaTodayStr, cuiabaNowStr, normalizarHorarios, normalizarSchedule, normalizarExcecoes, validarSchedule, validarExcecao, horariosDoDia, textoHorarios, textoDiasFechados, normalizarCodigoCupom, normalizarCupons, validarCupomInput, percentualCupomPara, usosDoCupom, cuponsComUsos, salvarCupons, avaliarCupom, validarCupomParaReserva, consumirUsoCupom, devolverUsoCupom, calcularValores, PACOTES_PADRAO, REGRAS_PACOTE, normalizarDefinicoesPacotes, salvarDefinicoesPacotes, identidadeCliente, somarDias, getPackage, getPackageBruto, savePackage, listPackages, criarPacoteVendido, consumirCreditoPacote, devolverCreditoPacote, avaliarPacote, procurarPacoteParaCredito, rotulosSessoesPacote, sessoesEsperadasPacote, validarSessoesPacote, duracaoVisita, slotsOcupadosVisita, liberarSlotsReserva, minutosDoHorario, horarioDeMinutos, DURACAO_VISITA_SIMPLES, DURACAO_VISITA_MAO_PE, sincronizarPagamentoPacote, cuiabaDataExtenso, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking, PAGAMENTO_LABEL, valorRecebido, statusPagamento, dashboardData, infiniteTagLimpa, infiniteConfigurado, criarLinkInfinitePay, testarConexaoInfinitePay, verificarPagamentoInfinitePay, marcarPagoInfinitePay, mpConfigurado, criarPixMercadoPago, buscarPagamentoMP, pagamentoMPConfirma, verificarPagamentoMercadoPago, marcarPagoMercadoPago, testarConexaoMercadoPago, originFromReq };
+module.exports = { kv, DEFAULT_CONFIG, DEFAULT_SCHEDULE, SERVICES_SEED, SLOTS, SLOT_HOURS, uid, money, todayStr, cuiabaTodayStr, cuiabaNowStr, normalizarHorarios, normalizarSchedule, normalizarExcecoes, validarSchedule, validarExcecao, horariosDoDia, textoHorarios, textoDiasFechados, normalizarCodigoCupom, normalizarCupons, validarCupomInput, percentualCupomPara, usosDoCupom, cuponsComUsos, salvarCupons, avaliarCupom, validarCupomParaReserva, consumirUsoCupom, devolverUsoCupom, calcularValores, PACOTES_PADRAO, REGRAS_PACOTE, normalizarDefinicoesPacotes, normalizarDefinicaoPacote, validarDefinicaoPacoteInput, linhasResumoPacote, expandirComposicaoPacote, salvarDefinicoesPacotes, identidadeCliente, somarDias, getPackage, getPackageBruto, savePackage, listPackages, criarPacoteVendido, consumirCreditoPacote, devolverCreditoPacote, avaliarPacote, procurarPacoteParaCredito, rotulosSessoesPacote, sessoesEsperadasPacote, validarSessoesPacote, duracaoVisita, slotsOcupadosVisita, liberarSlotsReserva, minutosDoHorario, horarioDeMinutos, DURACAO_VISITA_SIMPLES, DURACAO_VISITA_MAO_PE, sincronizarPagamentoPacote, cuiabaDataExtenso, monthKey, normName, normPhone, parseDate, send, readBody, getConfig, setConfig, listServices, getService, getBooking, listBookings, saveBooking, listBlockedDates, isBlockedDate, blockDate, unblockDate, adminHasPassword, adminCreatePassword, adminLogin, adminAutenticado, adminLogout, authFromReq, createCalendarEvent, vapidConfigured, listPushSubs, savePushSub, removePushSub, sendPushToAll, notifyBooking, PAGAMENTO_LABEL, valorRecebido, statusPagamento, dashboardData, infiniteTagLimpa, infiniteConfigurado, criarLinkInfinitePay, testarConexaoInfinitePay, verificarPagamentoInfinitePay, marcarPagoInfinitePay, mpConfigurado, criarPixMercadoPago, buscarPagamentoMP, pagamentoMPConfirma, verificarPagamentoMercadoPago, marcarPagoMercadoPago, testarConexaoMercadoPago, originFromReq };

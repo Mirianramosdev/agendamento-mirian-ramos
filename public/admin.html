@@ -248,9 +248,26 @@
       <select id="pacote-manual-pag"><option value="pix_integral">Pix integral</option><option value="cartao_integral">Cartão de crédito</option></select>
       <label><input type="checkbox" id="pacote-manual-pago" style="width:auto" checked> Já foi pago</label><br>
       <button id="pacote-manual-salvar">Cadastrar pacote</button><span id="pacote-manual-msg"></span>
-      <h3>Valores dos pacotes à venda</h3>
-      <p class="step-sub">Você pode ajustar o valor (de/por) ou desativar um pacote. Quem já comprou continua com o valor e as sessões da época da compra.</p>
+      <h3>Pacotes à venda no site</h3>
+      <p class="step-sub">Aqui você manda nos pacotes: edita nome, categoria, descrição, as visitas e procedimentos de cada visita, a quantidade de visitas, o valor anterior (de) e o valor atual — e também adiciona pacote novo, duplica, desativa ou remove. O cartão da cliente se monta sozinho a partir da composição. Quem já comprou continua com o pacote exatamente como era na época da compra.</p>
       <div id="lista-pacotes-defs"><p class="step-sub">Carregando…</p></div>
+      <h3 id="pacote-def-form-titulo">Novo pacote mensal</h3>
+      <label for="pacote-def-nome">Nome do pacote</label><input id="pacote-def-nome" placeholder="Ex.: Pacote Blindagem + Pé">
+      <label for="pacote-def-categoria">Categoria (grupo no site da cliente)</label><input id="pacote-def-categoria" list="pacote-def-categorias" placeholder="Ex.: Mão + pé"><datalist id="pacote-def-categorias"></datalist>
+      <label for="pacote-def-conteudo">Descrição curta no cartão (opcional)</label><input id="pacote-def-conteudo" placeholder="Ex.: 2 visitas: blindagem + esmaltação do pé">
+      <h4>Composição das visitas</h4>
+      <p class="step-sub">Cada linha é um tipo de visita: dê um nome para ela, diga quantas visitas são e marque o(s) procedimento(s) de cada visita. Mão + pé na mesma visita dura cerca de 3h30 e bloqueia os horários sobrepostos. A cliente agenda todas as visitas, na ordem, já na compra.</p>
+      <div id="pacote-def-composicao"></div>
+      <button type="button" class="sec" id="pacote-def-add-visita">+ Adicionar visita</button>
+      <p class="step-sub" id="pacote-def-resumo"></p>
+      <label for="pacote-def-preco-de">Valor anterior (de) — soma das sessões avulsas</label><input id="pacote-def-preco-de" type="number" min="1" step="0.01" placeholder="Ex.: 280">
+      <button type="button" class="sec" id="pacote-def-usar-soma">Usar a soma dos avulsos no valor anterior</button>
+      <label for="pacote-def-preco">Valor atual do pacote (por)</label><input id="pacote-def-preco" type="number" min="1" step="0.01" placeholder="Ex.: 252">
+      <label for="pacote-def-validade">Validade em dias (a partir da primeira sessão)</label><input id="pacote-def-validade" type="number" min="7" max="365" step="1" value="40">
+      <label for="pacote-def-espacamento">Dias mínimos entre uma sessão e outra</label><input id="pacote-def-espacamento" type="number" min="0" max="60" step="1" placeholder="Automático: 10 com alongamento/manutenção, 7 nos demais">
+      <label for="pacote-def-ativo">Situação</label>
+      <select id="pacote-def-ativo"><option value="true">Ativo — à venda no site</option><option value="false">Desativado — fora do site</option></select>
+      <button id="pacote-def-salvar">Salvar pacote</button> <button type="button" class="sec hidden" id="pacote-def-cancelar">Cancelar edição</button><span id="pacote-def-msg"></span>
     </section>
 
     <section class="step hidden" id="tab-config">

@@ -141,7 +141,8 @@ procedimento com esse nome (mesmo desativado), não duplica nem reativa.
 Foto do procedimento e cupom por procedimento incluem o pé normalmente.
 
 Na página da cliente, o passo 1 tem a escolha **Agendamento avulso** ou
-**Pacotes mensais**. São 10 pacotes (de/por editáveis na aba Pacotes):
+**Pacotes mensais**. São 10 pacotes padrão (a Mirian edita tudo na aba
+Pacotes mensais — ver editor completo abaixo):
 
 | Pacote | Conteúdo | De | Por |
 |---|---|---|---|
@@ -157,9 +158,18 @@ Na página da cliente, o passo 1 tem a escolha **Agendamento avulso** ou
 | Manutenção Simples + Pé | 2 manutenções simples + 2 pés | R$ 360 | R$ 324 |
 
 Regras (texto na página): a cliente agenda **dia e horário de todas as
-sessões na compra**, em ordem, com espaçamento mínimo de 10 dias entre
-aplicação/manutenções (ideal 15–20) e 7 dias nos demais; validade de 40
-dias da primeira sessão, cobrindo a última sessão agendada; pessoal e
+visitas na compra** — número de dias = número de visitas do pacote
+(ex.: aplicação + 2 manutenções com pé = 3 visitas, 3 dias), passo a
+passo "visita 1 de 3, 2 de 3, 3 de 3" acima do calendário: ela escolhe
+dia e horário da visita 1 e toca em **"Confirmar visita 1 de 3"**, aí o
+site passa para a visita 2, e assim por diante, com barra de progresso
+abaixo dos horários. Dá para **voltar e trocar uma visita anterior**
+antes de pagar (tocando na visita ou em Voltar; trocar dia/horário pede
+confirmar de novo). Só com todas as visitas confirmadas a compra segue
+para dados e pagamento, na mesma compra. Espaçamento mínimo entre sessões vem da definição do pacote
+(padrão: 10 dias com alongamento/manutenção, ideal 15–20, e 7 dias nos
+demais; editável por pacote); validade padrão de 40 dias da primeira
+sessão, cobrindo a última sessão agendada; pessoal e
 intransferível; falta sem aviso conta sessão usada; imprevisto, falar com
 a Mirian para ver a troca de dia/horário. Pagamento **só adiantado, Pix
 integral ou cartão de crédito** (sem sinal, sem pagar no dia, sem cupom e
@@ -186,9 +196,37 @@ diferente não usa crédito — tudo conferido no servidor.
 Área da Mirian, aba **Pacotes mensais**: pacotes vendidos agrupados por
 cliente (selo "Pacote mensal — já pago/aguardando pagamento", próxima
 sessão, sessões com datas/status, restantes por procedimento, validade),
-marcar pago/não pago, ajustar restantes, cancelar pacote, cadastrar
-pacote vendido pessoalmente (créditos livres) e editar de/por/ativo dos
-pacotes à venda (quem já comprou mantém o snapshot da compra). Em
+marcar pago/não pago, ajustar restantes, cancelar pacote e cadastrar
+pacote vendido pessoalmente (créditos livres).
+
+**Editor completo de pacotes (2026-12-18)** — autonomia total da Mirian
+sobre os pacotes à venda, na mesma aba: editar **nome, categoria,
+descrição curta, composição das visitas** (linhas com rótulo,
+quantidade de visitas e procedimento(s) de cada visita, incluindo
+mão+pé; adicionar/remover/reordenar linhas), **valor anterior (de),
+valor atual**, validade em dias, dias mínimos entre sessões e
+ativo/desativado; **adicionar pacote novo, duplicar** (a cópia nasce
+desativada) e **remover** da venda. Botão para preencher o "de" com a
+soma das sessões avulsas e prévia das linhas do cartão. Definições
+completas ficam na config `packages` como `{versao:2, definicoes:[...]}`
+(remover um padrão não ressuscita; lista vazia = nenhum pacote à
+venda); o formato antigo (só `{id, preco, precoDe, ativo}` sobre os 10
+padrão) continua sendo lido e migra na primeira edição. Validação no
+servidor (`validarDefinicaoPacoteInput`): nome, de ≥ atual > 0,
+composição com procedimentos existentes, quantidades e limites; o
+preço da compra é sempre o da definição salva, nunca o do navegador.
+Pacote com procedimento desativado sai da vitrine até ela ajustar.
+Quem já comprou mantém o **snapshot** da compra (nome, descrição,
+preços, sessões e composição), mesmo se a definição for editada ou
+removida. Progresso salvo no celular da cliente é reconciliado com a
+definição atual (pacote removido limpa a escolha).
+
+**Cartão do pacote na cliente**: nome, descrição curta, uma linha por
+procedimento gerada automaticamente da composição (ex.: "2 manutenções
++ nail art (mão)" / "2 esmaltações em gel (pé)"), **de em vermelho
+riscado**, **valor atual verde em destaque** e **faixa verde de
+economia** ("Horário garantido · economiza R$ X") dentro do cartão —
+bege/oliva/dourado no restante. Em
 Dashboard, Agenda, Agendamentos, Clientes e Finanças toda sessão de
 pacote mostra o selo **"💛 Pacote mensal — já pago · sessão x de y"**,
 procedimentos, duração mão+pé e o valor total do pacote — para ela nunca
@@ -206,7 +244,7 @@ valem para as sessões do pacote como para qualquer reserva.
 Foto do procedimento continua **grande, largura total do cartão, acima do
 nome** (como está no site hoje) — a miniatura ao lado do nome foi só um
 exemplo, não foi publicada, e o código local foi revertido para o formato
-atual. Service worker em `mirian-ramos-v10`.
+atual. Service worker em `mirian-ramos-v13` (editor de pacotes + cartão novo).
 
 
 ## Bloquear um dia em que ela não vai atender
