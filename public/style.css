@@ -16,6 +16,9 @@
   --border:#ddd0a4;
   --border-strong:#c9b878;
   --danger:#9c3b2e;
+  --preco-de:#b3261e; /* valor anterior (de) do pacote: vermelho riscado */
+  --preco-atual:#2e7d32; /* valor atual do pacote: verde em destaque */
+  --economia:#3f6212; /* faixa de economia do pacote */
   --rosa:#d63384;
   --radius:18px;
   color-scheme: light;
@@ -448,13 +451,39 @@ body.menu-aberto{overflow:hidden}
 .pacote-categoria{font-family:Georgia,"Times New Roman",serif;color:var(--olive-dark);margin:16px 0 8px;font-size:1.05rem}
 .pacotes-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 @media (max-width:620px){.pacotes-grid{grid-template-columns:1fr}}
-.pacote-card{text-align:left;width:100%;cursor:pointer;color:var(--ink);background:var(--bg-soft);border:1.5px solid var(--border);border-radius:14px;padding:12px 16px;display:block}
+.pacote-card{text-align:left;width:100%;cursor:pointer;color:var(--ink);background:var(--bg-soft);border:1.5px solid var(--border);border-radius:14px;padding:14px 16px;display:block}
 .pacote-card.sel{border-color:var(--gold);background:#f7ecc4;box-shadow:inset 0 0 0 1px var(--gold)}
-.pacote-card b{display:block;font-size:1.02rem;line-height:1.3}
+.pacote-card b{display:block;font-size:1.05rem;line-height:1.3}
 .pacote-conteudo{display:block;color:var(--muted);font-size:.92rem;margin:3px 0 6px}
-.pacote-preco{display:block;font-size:1.02rem}.pacote-preco s{color:var(--muted)}.pacote-preco strong{font-size:1.18rem}
-.pacote-economia{display:inline-block;background:var(--olive);color:#fff;border-radius:999px;padding:4px 12px;font-size:.85rem;font-weight:600;margin-top:7px;white-space:nowrap}
+/* Linhas da composição, uma por procedimento, geradas automaticamente */
+.pacote-linhas{display:block;margin:6px 0 10px}
+.pacote-linha{display:block;font-size:.95rem;line-height:1.45;color:var(--ink)}
+.pacote-linha::before{content:"✓ ";color:var(--gold);font-weight:800}
+ul.pacote-linhas-resumo{margin:6px 0 8px;padding:0;list-style:none}
+ul.pacote-linhas-resumo li{font-size:.95rem;line-height:1.45}
+ul.pacote-linhas-resumo li::before{content:"✓ ";color:var(--gold);font-weight:800}
+/* De vermelho riscado, valor atual verde em destaque */
+.pacote-preco{display:block;font-size:1.02rem;margin-top:2px}
+.pacote-preco-de{color:var(--preco-de);font-weight:600}
+.pacote-preco-de s{color:var(--preco-de);text-decoration:line-through;text-decoration-thickness:2px}
+.pacote-preco-atual{color:var(--preco-atual);font-weight:800;font-size:1.3rem}
+/* Faixa verde de economia dentro do cartão */
+.pacote-economia{display:inline-block;background:linear-gradient(90deg,var(--economia),var(--olive));color:#fff;border-radius:999px;padding:5px 14px;font-size:.88rem;font-weight:700;margin-top:9px;white-space:nowrap;box-shadow:0 1px 4px rgba(63,98,18,.35)}
 .pacote-economia strong{font-weight:800}
+/* Editor de pacotes (área da Mirian) */
+.pacote-def-card.inativo{opacity:.72}
+.pacote-def-conteudo{color:var(--muted);font-size:.92rem;margin-top:3px}
+.pacote-def-visitas{color:var(--muted);font-size:.9rem;margin:4px 0}
+.pacote-def-precos{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px}
+.pacote-def-aviso{color:var(--danger);font-weight:600;font-size:.92rem}
+.pacote-visita-linha{border:1.5px solid var(--border);border-radius:14px;background:var(--bg-soft);padding:12px 14px;margin:10px 0}
+.pacote-visita-topo{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pacote-visita-rotulo{flex:1 1 200px}
+.pacote-visita-qtd-label{font-size:.9rem;color:var(--muted);margin:0}
+.pacote-visita-qtd{width:76px}
+.pacote-visita-procedimentos{display:grid;gap:6px;margin-top:10px}
+.pacote-visita-proc-titulo{font-size:.9rem;color:var(--muted);font-weight:600}
+.pacote-visita-proc{display:flex;align-items:center;gap:6px;margin:0;font-weight:400;cursor:pointer}
 .pacote-sessoes-lista{display:grid;gap:8px;margin:12px 0}
 .pacote-sessao-btn{text-align:left;padding:12px 14px;border-radius:12px;border:1.5px solid var(--border-strong);background:var(--surface,#fff);color:var(--ink);cursor:pointer;min-height:52px}
 .pacote-sessao-btn.atual{border-color:var(--gold);background:#f7ecc4}
@@ -464,3 +493,12 @@ body.menu-aberto{overflow:hidden}
 .pacote-badge{display:inline-block;background:#f7ecc4;border:1px solid var(--gold);color:var(--olive-dark);border-radius:999px;padding:1px 9px;font-size:.8rem;font-weight:700}
 
 .badge-pacote{font-size:.85rem;padding:3px 10px}
+
+/* Confirmação visita a visita na compra do pacote */
+.pacote-confirmar-bar{border:1.5px solid var(--gold);background:#f7ecc4;border-radius:14px;padding:14px 16px;margin-top:14px}
+.pacote-progresso{display:grid;gap:8px;font-size:.95rem;color:var(--olive-dark)}
+.pacote-progresso-trilha{display:block;height:10px;border-radius:999px;background:var(--bg-soft);border:1px solid var(--border);overflow:hidden}
+.pacote-progresso-preenchido{display:block;height:100%;background:linear-gradient(90deg,var(--economia),var(--olive));border-radius:999px;transition:width .25s ease}
+.pacote-confirmar-acoes{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+.pacote-confirmar-acoes button{min-height:52px}
+.pacote-confirmar-acoes button:disabled{opacity:.55;cursor:not-allowed}

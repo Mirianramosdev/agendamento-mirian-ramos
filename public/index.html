@@ -40,7 +40,7 @@
       <div id="servicos" class="servicos"></div>
     </div>
     <div id="bloco-pacotes" class="hidden">
-      <p class="step-sub">Agende <b>todas as sessões</b> na compra e pague adiantado no <b>Pix ou cartão de crédito</b>. 💛</p>
+      <p class="step-sub">Na compra você já escolhe o dia e o horário de <b>todas as visitas do pacote</b> (uma visita = um dia) e paga adiantado no <b>Pix ou cartão de crédito</b>. 💛</p>
       <div id="pacotes"></div>
       <p class="hint" id="pacote-regras"></p>
     </div>
@@ -48,6 +48,7 @@
 
   <section class="step" aria-labelledby="h-dia">
     <div class="step-head"><span class="step-num" aria-hidden="true">2</span><h2 id="h-dia">Escolha o dia e o horário</h2></div>
+    <div id="pacote-sessoes" class="hidden"></div>
     <p class="step-sub" id="horarios-passo">Seg a sex, 18h30 e 20h &middot; Sábado, 14h, 16h, 18h e 20h &middot; Domingo fechado.</p>
     <div class="cal-head"><button type="button" class="cal-nav" id="mes-ant" aria-label="Mês anterior">&larr;</button><div class="cal-title" id="mes-titulo"></div><button type="button" class="cal-nav" id="mes-prox" aria-label="Próximo mês">&rarr;</button></div>
     <div class="cal-grid" id="cal"></div>
@@ -58,8 +59,8 @@
     </div>
     <p class="chosen-note" id="dia-info">Escolha um dia no calendário. Dias riscados estão esgotados ou indisponíveis.</p>
     <p class="hint hidden" id="aviso-inicio"></p>
-    <div id="pacote-sessoes" class="hidden"></div>
     <div class="horas" id="horas"></div>
+    <div id="pacote-confirmar" class="hidden"></div>
   </section>
 
   <section class="step" aria-labelledby="h-dados">
