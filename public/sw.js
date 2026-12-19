@@ -11,7 +11,7 @@
 // - Imagens/ícones/logomarca são "cache primeiro" (quase nunca mudam).
 // - Ao publicar uma mudança grande, troque o número do CACHE abaixo
 //   para apagar as cópias antigas dos celulares.
-const CACHE = 'mirian-ramos-v14'; // v14: textos do fluxo de pacotes bem curtos e objetivos
+const CACHE = 'mirian-ramos-v15'; // v15: política curta — sem devolução, imprevisto reagenda
 const SHELL = ['/', '/admin', '/index.html', '/admin.html', '/style.css', '/client.js', '/admin.js', '/logo.png', '/manifest.json', '/icons/icon-192.png?v=2', '/icons/icon-512.png?v=2'];
 
 self.addEventListener('install', (e) => {

@@ -825,7 +825,7 @@ function renderPayment() {
   if (state.usarPacote && state.pacoteCredito) {
     state.pagamento = 'pacote_credito';
     box.innerHTML = '<div class="pacote-credito-box"><b>💛 Pacote mensal — já pago.</b> Nada a pagar neste agendamento.</div>';
-    detalhePacote.innerHTML = blocoPacote([['Você paga agora', 'Nada agora', true]], 'Sessão do seu pacote mensal: é só confirmar o horário.');
+    detalhePacote.innerHTML = blocoPacote([['Você paga agora', 'Nada agora', true]], 'Sem devolução · imprevisto? Reagendamos.');
     return;
   }
   if (state.modo === 'pacote') {
@@ -851,10 +851,10 @@ function renderPayment() {
       ['Total do pacote', BRL(def.preco), true],
     ];
     detalhePacote.innerHTML = blocoPacote(linhas,
-      pixQrAtivo() && state.pagamento !== 'cartao_integral'
-        ? '🔒 QR Code aqui no site, confirmação automática.'
-        : CFG.pagamentoAutomatico ? '🔒 Pagamento seguro, confirmação automática.'
-        : 'Pagamento adiantado.');
+      (pixQrAtivo() && state.pagamento !== 'cartao_integral'
+        ? '🔒 QR Code aqui no site, confirmação automática. '
+        : CFG.pagamentoAutomatico ? '🔒 Pagamento seguro, confirmação automática. '
+        : 'Pagamento adiantado. ') + 'Sem devolução · imprevisto? Reagendamos.');
     return;
   }
   const pOriginal = state.servico ? state.servico.preco : null;
@@ -918,8 +918,8 @@ function renderPayment() {
     // do site e sem preencher nada de novo. Sem Mercado Pago, mas com
     // InfinitePay: página segura dela. Nos dois casos a confirmação
     // chega sozinha — nada de chave Pix nem comprovante no WhatsApp.
-    if (pixQrAtivo()) { detalhe.innerHTML = bloco(linhas, '🔒 Pix seguro dentro do site: QR Code e copia e cola aqui mesmo, confirmação automática.'); return; }
-    if (CFG.pagamentoAutomatico) { detalhe.innerHTML = bloco(linhas, notaCheckout); return; }
+    if (pixQrAtivo()) { detalhe.innerHTML = bloco(linhas, '🔒 Pix seguro dentro do site, confirmação automática.' + (state.pagamento === 'pix_sinal' ? ' O sinal não é devolvido. Imprevisto? Reagendamos.' : '')); return; }
+    if (CFG.pagamentoAutomatico) { detalhe.innerHTML = bloco(linhas, notaCheckout + (state.pagamento === 'pix_sinal' ? ' O sinal não é devolvido. Imprevisto? Reagendamos.' : '')); return; }
     const quando = state.data ? state.data.split('-').reverse().join('/') + (state.hora ? ' às ' + state.hora : '') : '';
     const nomeCli = $('nome').value.trim();
     if (!CFG.pixKey) {
@@ -939,7 +939,7 @@ function renderPayment() {
       + '<div class="pay-detail pix-manual">'
       + `<div class="pay-row"><span>Chave Pix</span><b class="pix-chave">${escHtml(CFG.pixKey)}</b></div>`
       + '<p><button type="button" class="sec" id="copiar-chave-pag">Copiar chave Pix</button></p>'
-      + '<p class="pay-note"><b>Envie o comprovante no WhatsApp da Mirian para confirmar a sua reserva.</b></p>'
+      +  '<p class="pay-note"><b>Envie o comprovante no WhatsApp da Mirian para confirmar a sua reserva.</b>' + (state.pagamento === 'pix_sinal' ? ' O sinal não é devolvido. Imprevisto? Reagendamos.' : '') + '</p>'
       + '<p><a href="https://wa.me/' + CFG.whatsapp + '?text=' + encodeURIComponent(msgPix) + '" target="_blank" rel="noopener"><button type="button">Enviar comprovante no WhatsApp</button></a></p></div>';
     const btnCopiar = $('copiar-chave-pag');
     if (btnCopiar) btnCopiar.onclick = () => { if (navigator.clipboard) navigator.clipboard.writeText(CFG.pixKey); btnCopiar.textContent = 'Chave copiada!'; };
@@ -989,14 +989,14 @@ function renderResumo() {
       : `<b class="pacote-preco-atual">${BRL(def.preco)}</b>`)
       + listaSessoes
       + `<br>Pagamento: ${state.pagamento === 'pix_integral' ? 'Pix' : state.pagamento === 'cartao_integral' ? 'Crédito' : '—'}`
-      + `<br>Validade ${def.validadeDias} dias &middot; pessoal &middot; imprevisto? Fale com a Mirian.`;
+      + `<br>Validade ${def.validadeDias} dias &middot; sem devolução &middot; imprevisto? Reagendamos.`;
     itens = item(true, 'Pacote', def.nome)
       + item(sessoesCompletas(), 'Visitas', sessoesCompletas() ? def.totalVisitas + ' dias' : '');
   } else if (state.servico) {
     const precoFinal = state.usarPacote ? 0 : precoComCupom(state.servico.preco);
     const cupomResumo = cupomAplicado && !state.usarPacote
       ? `<br>Cupom ${escHtml(cupomAplicado.codigo)} (-${cupomAplicado.descontoPercentual}%): de ${BRL(state.servico.preco)} por <b>${BRL(precoFinal)}</b>` : '';
-    cabecalho = `<b>${state.servico.nome}</b> — ${state.usarPacote ? 'incluído no seu pacote mensal (nada a pagar)' : BRL(precoFinal)}${cupomResumo}<br>Dia: ${dataBR(state.data)} às ${state.hora || '—'}<br>Pagamento: ${state.usarPacote ? 'Pacote mensal — já pago' : state.pagamento === 'pix_sinal' ? 'Pix — sinal de 50%' : state.pagamento === 'pix_integral' ? (cupomAplicado ? 'Pix integral (valor final com cupom)' : 'Pix integral (5% de desconto)') : state.pagamento === 'cartao_integral' ? 'Cartão de crédito (à vista ou parcelado)' : state.pagamento === 'pagar_no_dia' ? 'Pagar no dia' : '—'}`;
+    cabecalho = `<b>${state.servico.nome}</b> — ${state.usarPacote ? 'incluído no seu pacote mensal (nada a pagar)' : BRL(precoFinal)}${cupomResumo}<br>Dia: ${dataBR(state.data)} às ${state.hora || '—'}<br>Pagamento: ${state.usarPacote ? 'Pacote mensal — já pago' : state.pagamento === 'pix_sinal' ? 'Pix — sinal de 50%' : state.pagamento === 'pix_integral' ? (cupomAplicado ? 'Pix integral (valor final com cupom)' : 'Pix integral (5% de desconto)') : state.pagamento === 'cartao_integral' ? 'Cartão de crédito (à vista ou parcelado)' : state.pagamento === 'pagar_no_dia' ? 'Pagar no dia' : '—'}${state.pagamento === 'pix_sinal' ? '<br>O sinal não é devolvido. Imprevisto? Reagendamos.' : ''}`;
     itens = item(true, 'Procedimento', state.servico.nome)
       + item(!!state.data, 'Dia', state.data ? dataBR(state.data) : '')
       + item(!!state.hora, 'Horário', state.hora);
@@ -1080,7 +1080,7 @@ async function confirmar() {
   $('fim').classList.remove('hidden');
   const sessoesFim = r.pacoteSessoes && r.pacoteSessoes.length > 1
     ? '<br><b>Visitas:</b>' + r.pacoteSessoes.map((x, i) => `<br>${i + 1}. ${escHtml(x.rotulo.replace(/^\d+ª\s*/, ''))} — ${dataBR(x.data).slice(0, 5)} às ${x.hora}`).join('')
-      + '<br>Validade de 40 dias · pacote pessoal e intransferível. Imprevisto? Fale com a Mirian no WhatsApp para trocar o dia ou o horário de uma sessão.'
+      + '<br>Sem devolução · imprevisto? Reagendamos.'
     : '';
   $('fim-texto').innerHTML = `<b>${r.pacoteNome ? escHtml(r.pacoteNome) : r.servico}</b> — ${dataBR(state.data || (r.pacoteSessoes && r.pacoteSessoes[0] ? r.pacoteSessoes[0].data : ''))} às ${state.hora || (r.pacoteSessoes && r.pacoteSessoes[0] ? r.pacoteSessoes[0].hora : '')}<br>Valor: ${r.pagamento === 'pacote_credito' ? 'incluído no pacote mensal (nada a pagar)' : BRL(r.preco)}${r.cupomCodigo ? ' (cupom ' + escHtml(r.cupomCodigo) + ' -' + r.cupomPercentual + '%, de ' + BRL(r.valorOriginal) + ')' : ''} &bull; Pagamento: ${r.pagamento === 'pacote_credito' ? 'Pacote mensal — já pago' : r.pagamento === 'pix_sinal' ? 'Sinal 50% Pix ' + BRL(r.valorAgora) : r.pagamento === 'pix_integral' ? 'Pix integral ' + BRL(r.valorAgora) : r.pagamento === 'cartao_integral' ? 'Cartão de crédito ' + BRL(r.valorAgora) : 'Pagar no dia'}${sessoesFim}`;
   const nomeCli = $('nome').value.trim();
