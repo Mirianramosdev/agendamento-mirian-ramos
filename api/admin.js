@@ -4,7 +4,8 @@
 // Ações: status, create-password, login, logout, dashboard, bookings,
 // blocked-dates, block-date, unblock-date, get-schedule, set-schedule,
 // set-schedule-exception, delete-schedule-exception, coupons, coupon-save,
-// coupon-delete, packages, package-def-save, package-create,
+// coupon-delete, packages, package-def-save, package-def-duplicate,
+// package-def-delete, package-create,
 // package-mark-paid, package-cancel, package-adjust, mark-paid,
 // cancel-booking, delete-booking, delete-client, retry-calendar, admin-book,
 // clients, report, finance, add-expense, expenses, stock, stock-save, stock-delete,
@@ -125,6 +126,11 @@ module.exports = async (req, res) => {
       const usarPacote = !comprarPacote && !!(body.usarPacote || body.pagamento === 'pacote_credito');
       const defPacote = comprarPacote ? (cfg.packages || []).find((x) => x.id === String(body.pacoteDefId || body.comprarPacote || '') && x.ativo) : null;
       if (comprarPacote && !defPacote) return L.send(res, 400, { ok: false, error: 'Pacote mensal inválido ou indisponível.' });
+      if (comprarPacote) {
+        const servicosAtivos = new Set((await L.listServices()).filter((x) => x.ativo).map((x) => x.id));
+        if (!(defPacote.sessoes || []).every((sessao) => servicosAtivos.has(sessao.servicoId)))
+          return L.send(res, 400, { ok: false, error: 'Este pacote está temporariamente indisponível. Escolha outro pacote ou fale com a Mirian no WhatsApp.' });
+      }
       if (comprarPacote && defPacote.primeiraSessaoServicoId !== svc.id)
         return L.send(res, 400, { ok: false, error: 'A primeira sessão deste pacote é ' + defPacote.sessoes[0].servicoNome + '.' });
       if (comprarPacote && !['pix_integral', 'cartao_integral'].includes(body.pagamento))
@@ -339,25 +345,63 @@ module.exports = async (req, res) => {
       await L.salvarCupons(lista);
       return L.send(res, 200, { ok: true, coupons: await L.cuponsComUsos(lista) });
     }
-    // Pacotes mensais (aba "Pacotes"): definições à venda (preço/de/
-    // ativo editáveis) + pacotes vendidos com sessões e reservas.
+    // Pacotes mensais (aba "Pacotes mensais"): definições à venda com
+    // autonomia total de edição (nome, categoria, descrição,
+    // composição das visitas, de/por, validade, espaçamento, ativo;
+    // adicionar, duplicar e remover) + pacotes vendidos com sessões
+    // e reservas. Os procedimentos vão junto para o editor montar a
+    // composição. Quem já comprou mantém o snapshot da compra.
     if (action === 'packages') {
       const vendidos = await L.listPackages();
       const bookings = await L.listBookings();
       const comReservas = vendidos.map((pacote) => ({ ...pacote,
         reservas: bookings.filter((b) => b.pacoteId === pacote.id)
           .map((b) => ({ id: b.id, data: b.data, hora: b.hora, servico: b.servico, rotulo: b.pacoteSessaoRotulo || '', tipo: b.pacoteTipo || '', pago: !!b.pago, cancelado: !!b.cancelado })) }));
-      return L.send(res, 200, { ok: true, definitions: cfg.packages, packages: comReservas, regras: L.REGRAS_PACOTE });
+      return L.send(res, 200, { ok: true, definitions: cfg.packages, packages: comReservas, services: await L.listServices(), regras: L.REGRAS_PACOTE });
     }
     if (action === 'package-def-save') {
       const defs = cfg.packages || [];
-      const def = defs.find((d) => d.id === String(body.id || ''));
-      if (!def) return L.send(res, 404, { ok: false, error: 'Pacote não encontrado.' });
-      const preco = Number(body.preco), precoDe = Number(body.precoDe);
-      if (!(preco > 0) || !(precoDe > 0)) return L.send(res, 400, { ok: false, error: 'Informe o valor do pacote e o valor anterior (de), maiores que zero.' });
-      const lista = defs.map((d) => (d.id === def.id ? { ...d, preco: L.money(preco), precoDe: L.money(precoDe), ativo: body.ativo !== false && body.ativo !== 'false' } : d));
+      const editandoId = body.id ? String(body.id) : '';
+      const existente = editandoId ? defs.find((d) => d.id === editandoId) : null;
+      if (editandoId && !existente) return L.send(res, 404, { ok: false, error: 'Pacote não encontrado.' });
+      // Chamada antiga (só preço/de/ativo) continua valendo: completa
+      // com o que já está salvo. O editor novo manda a definição
+      // inteira, incluindo a composição das visitas.
+      const entrada = existente && !body.nome && !body.composicao
+        ? { ...existente, preco: body.preco, precoDe: body.precoDe, ativo: body.ativo }
+        : body;
+      const v = L.validarDefinicaoPacoteInput(entrada, await L.listServices());
+      if (!v.ok) return L.send(res, 400, { ok: false, error: v.error });
+      const definicao = { ...v.definicao, id: existente ? existente.id : 'pacote-' + L.uid().slice(3) };
+      const lista = existente
+        ? defs.map((d) => (d.id === existente.id ? definicao : d))
+        : [...defs, definicao];
       await L.salvarDefinicoesPacotes(lista);
-      return L.send(res, 200, { ok: true, definitions: L.normalizarDefinicoesPacotes(JSON.stringify(lista)) });
+      return L.send(res, 200, { ok: true, definition: (await L.getConfig()).packages.find((d) => d.id === definicao.id), definitions: (await L.getConfig()).packages });
+    }
+    if (action === 'package-def-duplicate') {
+      const defs = cfg.packages || [];
+      const original = defs.find((d) => d.id === String(body.id || ''));
+      if (!original) return L.send(res, 404, { ok: false, error: 'Pacote não encontrado.' });
+      // A cópia nasce desativada: ela edita e ativa quando estiver
+      // pronta, sem correr o risco de vender a cópia sem querer.
+      const copia = { ...original, id: 'pacote-' + L.uid().slice(3),
+        nome: (original.nome + ' (cópia)').slice(0, 80), ativo: false,
+        composicao: original.composicao.map((linha) => ({ ...linha, servicoIds: [...linha.servicoIds] })) };
+      const lista = [...defs];
+      lista.splice(defs.indexOf(original) + 1, 0, copia);
+      await L.salvarDefinicoesPacotes(lista);
+      const definitions = (await L.getConfig()).packages;
+      return L.send(res, 200, { ok: true, definition: definitions.find((d) => d.id === copia.id), definitions });
+    }
+    if (action === 'package-def-delete') {
+      const defs = cfg.packages || [];
+      const lista = defs.filter((d) => d.id !== String(body.id || ''));
+      if (lista.length === defs.length) return L.send(res, 404, { ok: false, error: 'Pacote não encontrado.' });
+      // Só sai da venda: pacotes já vendidos guardam o snapshot e
+      // continuam valendo normalmente para quem comprou.
+      await L.salvarDefinicoesPacotes(lista);
+      return L.send(res, 200, { ok: true, definitions: (await L.getConfig()).packages });
     }
     // Cadastro manual: cliente comprou o pacote pessoalmente/no WhatsApp.
     // Sem reserva de primeira sessão — os créditos ficam todos livres
