@@ -537,7 +537,7 @@ function renderPacotes() {
   if ($('pacote-regras')) $('pacote-regras').textContent = ''; // regras essenciais só no resumo/confirmação, sem textão nos cartões
   const categorias = [];
   (CFG.packages || []).forEach((def) => { if (!categorias.includes(def.categoria)) categorias.push(def.categoria); });
-  if (!categorias.length) box.innerHTML = '<p class="pay-hint">Nenhum pacote mensal à venda no momento. Você pode agendar avulso aqui em cima. 💛</p>';
+  if (!categorias.length) box.innerHTML = '<p class="pay-hint">Nenhum pacote à venda no momento. 💛</p>';
   categorias.forEach((categoria) => {
     const titulo = document.createElement('h3');
     titulo.className = 'pacote-categoria'; titulo.textContent = categoria;
@@ -554,13 +554,13 @@ function renderPacotes() {
       const linhas = (def.linhasResumo && def.linhasResumo.length ? def.linhasResumo
         : (def.sessoes || []).map((x) => x.quantidade + '× ' + (x.servicoNome || nomeServico(x.servicoId))));
       b.innerHTML = `<b>${escHtml(def.nome)}</b>`
-        + (def.conteudo ? `<span class="pacote-conteudo">${escHtml(def.conteudo)}</span>` : '')
+        + (def.conteudo && !linhas.length ? `<span class="pacote-conteudo">${escHtml(def.conteudo)}</span>` : '')
         + (linhas.length ? '<span class="pacote-linhas">' + linhas.map((linha) => `<span class="pacote-linha">${escHtml(linha)}</span>`).join('') + '</span>' : '')
         + (def.economia > 0
           ? `<span class="pacote-preco"><span class="pacote-preco-de">De <s>${BRL(def.precoDe)}</s></span> por <strong class="pacote-preco-atual">${BRL(def.preco)}</strong></span>`
-            + `<span class="pacote-economia">Horário garantido &middot; economiza <strong>${BRL(def.economia)}</strong></span>`
+            + `<span class="pacote-economia">Economiza <strong>${BRL(def.economia)}</strong> &middot; horário garantido</span>`
           : `<span class="pacote-preco"><strong class="pacote-preco-atual">${BRL(def.preco)}</strong></span>`
-            + '<span class="pacote-economia">Horário garantido todo mês</span>');
+            + '<span class="pacote-economia">Horário garantido</span>');
       b.onclick = () => {
         state.pacote = def;
         state.servico = (CFG.services || []).find((x) => x.id === def.primeiraSessaoServicoId) || state.servico;
@@ -581,23 +581,22 @@ function renderSessoesPacote() {
   if (!mostrar) { box.innerHTML = ''; if ($('h-dia')) $('h-dia').textContent = 'Escolha o dia e o horário'; renderConfirmarVisita(); return; }
   const totalVisitas = state.pacote.visitas.length;
   const escolhidas = visitasConfirmadas();
-  if ($('h-dia')) $('h-dia').textContent = 'Escolha os ' + totalVisitas + ' dias das visitas do pacote';
-  box.innerHTML = '<p class="chosen-note"><b>Este pacote tem ' + totalVisitas + ' visita(s) — você escolhe ' + totalVisitas + ' dia(s) e horário(s), um de cada vez, na ordem.</b> '
-    + (escolhidas >= totalVisitas
-      ? '✓ Todas as ' + totalVisitas + ' visitas confirmadas! Agora é só preencher seus dados e pagar aqui embaixo. Para trocar um dia antes de pagar, toque na visita ou em Voltar.'
-      : 'Você está na <b>visita ' + (state.sessaoAtual + 1) + ' de ' + totalVisitas + '</b>: escolha o dia no calendário, o horário logo abaixo e toque em <b>Confirmar visita ' + (state.sessaoAtual + 1) + ' de ' + totalVisitas + '</b>. Aí o site passa para a próxima visita. Dá para voltar e trocar uma visita anterior antes de pagar.')
-    + (state.pacote.espacamentoMinDias >= 10 ? ' Manutenção ideal de 15 a 20 dias depois da anterior.' : '')
-    + ' Se acontecer algum imprevisto, fale com a Mirian no WhatsApp para ver a possibilidade de trocar o dia ou o horário.</p>';
+  if ($('h-dia')) $('h-dia').textContent = 'Escolha os dias das visitas';
+  box.innerHTML = '<p class="chosen-note">' + (escolhidas >= totalVisitas
+    ? '✓ Visitas confirmadas. Preencha seus dados 👇'
+    : 'Escolha os dias das visitas.') + '</p>';
   const lista = document.createElement('div'); lista.className = 'pacote-sessoes-lista';
   state.pacote.visitas.forEach((visita, i) => {
     const escolha = state.pacoteSessoes[i] || {};
     const b = document.createElement('button');
     b.className = 'pacote-sessao-btn' + (i === state.sessaoAtual ? ' atual' : '') + (state.pacoteConfirmadas[i] ? ' pronta' : '');
-    const duracao = visita.duracaoMin > 120 ? ' · cerca de 3h30 a 4h (mão + pé)' : ' · 1h30 a 2h';
-    b.innerHTML = `<b>Visita ${i + 1} de ${totalVisitas} — ${escHtml(visita.rotulo)}</b> — ${visita.servicoIds.map(nomeServico).map(escHtml).join(' + ')}${duracao}<br>`
-      + (state.pacoteConfirmadas[i] && escolha.data && escolha.hora ? `✓ Confirmada: ${dataBR(escolha.data)} às ${escolha.hora} — toque para trocar`
-        : escolha.data && escolha.hora ? `${dataBR(escolha.data)} às ${escolha.hora} — toque em Confirmar visita ${i + 1} de ${totalVisitas} aqui embaixo 👇`
-        : i === state.sessaoAtual ? 'Escolha o dia no calendário abaixo 👇' : 'Aguardando escolha');
+    const duracao = visita.duracaoMin > 120 ? ' · 3h30' : '';
+    const rotuloCurto = visita.rotulo.replace(/^\d+ª\s*/, '');
+    const diaCurto = escolha.data ? dataBR(escolha.data).slice(0, 5) : '';
+    b.innerHTML = `<b>${i + 1}. ${escHtml(rotuloCurto)}${duracao}</b><br>`
+      + (state.pacoteConfirmadas[i] && escolha.data && escolha.hora ? `✓ ${diaCurto} às ${escolha.hora}`
+        : escolha.data && escolha.hora ? `${diaCurto} às ${escolha.hora} — confirme abaixo 👇`
+        : i === state.sessaoAtual ? 'Escolha o dia 👇' : 'Aguardando');
     b.onclick = () => {
       state.sessaoAtual = i;
       state.data = escolha.data || ''; state.hora = escolha.hora || '';
@@ -633,28 +632,27 @@ function renderConfirmarVisita() {
   box.innerHTML = '';
   const barra = document.createElement('div'); barra.className = 'pacote-confirmar-bar';
   const progresso = document.createElement('div'); progresso.className = 'pacote-progresso';
-  progresso.innerHTML = '<span>Visita <b>' + (atual + 1) + ' de ' + total + '</b> — ' + confirmadas + ' de ' + total + ' confirmada(s)</span>'
+  progresso.innerHTML = '<span>Visita <b>' + (atual + 1) + ' de ' + total + '</b></span>'
     + '<span class="pacote-progresso-trilha"><span class="pacote-progresso-preenchido" style="width:' + Math.round(confirmadas / total * 100) + '%"></span></span>';
   barra.appendChild(progresso);
   const acoes = document.createElement('div'); acoes.className = 'pacote-confirmar-acoes';
   if (atual > 0) {
     const voltar = document.createElement('button');
     voltar.type = 'button'; voltar.className = 'sec';
-    voltar.textContent = '← Voltar para a visita ' + atual + ' de ' + total;
+    voltar.textContent = '← Voltar';
     voltar.onclick = () => irParaVisita(atual - 1);
     acoes.appendChild(voltar);
   }
   if (confirmadas >= total) {
     const continuar = document.createElement('button');
     continuar.type = 'button';
-    continuar.textContent = '✓ ' + total + ' visita(s) confirmada(s) — continuar para dados e pagamento';
+    continuar.textContent = '✓ Continuar';
     continuar.onclick = () => { const alvo = $('h-dados'); if (alvo) alvo.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
     acoes.appendChild(continuar);
   } else {
     const confirmar = document.createElement('button');
     confirmar.type = 'button';
-    confirmar.textContent = 'Confirmar visita ' + (atual + 1) + ' de ' + total
-      + (prontaParaConfirmar ? ' — ' + dataBR(escolha.data) + ' às ' + escolha.hora : '');
+    confirmar.textContent = 'Confirmar visita ' + (atual + 1) + ' de ' + total;
     confirmar.disabled = !prontaParaConfirmar;
     confirmar.onclick = () => {
       state.pacoteConfirmadas[atual] = true;
@@ -669,12 +667,6 @@ function renderConfirmarVisita() {
       }
     };
     acoes.appendChild(confirmar);
-    if (!prontaParaConfirmar) {
-      const dica = document.createElement('span');
-      dica.className = 'hint';
-      dica.textContent = 'Escolha o dia e o horário da visita ' + (atual + 1) + ' para confirmar.';
-      acoes.appendChild(dica);
-    }
   }
   barra.appendChild(acoes);
   box.appendChild(barra);
@@ -712,10 +704,10 @@ function renderCreditoPacote() {
   if (!mostrar) { box.innerHTML = ''; return; }
   const c = state.pacoteCredito;
   box.className = 'pacote-credito-box';
-  box.innerHTML = `<b>💛 Você tem pacote mensal ativo!</b><br>${escHtml(c.pacoteNome)} — restam ${c.restantes} sessão(ões) de ${escHtml(state.servico.nome)} (válido até ${dataBR(c.validadeFim)}).`
+  box.innerHTML = `<b>💛 Pacote ativo!</b> Restam ${c.restantes} sessão(ões) até ${dataBR(c.validadeFim).slice(0, 5)}.`
     + (state.usarPacote
-      ? '<br><b>✓ Usando seu pacote: nada a pagar neste agendamento.</b><br><button type="button" class="sec" id="nao-usar-pacote">Prefiro pagar avulso</button>'
-      : '<br><button type="button" id="usar-pacote">Usar meu pacote (nada a pagar)</button>');
+      ? '<br><b>✓ Nada a pagar.</b><br><button type="button" class="sec" id="nao-usar-pacote">Pagar avulso</button>'
+      : '<br><button type="button" id="usar-pacote">Usar meu pacote</button>');
   const usar = $('usar-pacote');
   if (usar) usar.onclick = () => { state.usarPacote = true; cupomAplicado = null; if ($('cupom')) $('cupom').value = ''; pintarMsgCupom(); renderCreditoPacote(); renderPayment(); renderResumo(); };
   const naoUsar = $('nao-usar-pacote');
@@ -801,14 +793,13 @@ function renderHoras(livres) {
   const inicios = iniciosValidos(state.data, livres);
   if (state.hora && !inicios.includes(state.hora)) state.hora = '';
   const visita = visitaAtual();
-  $('dia-info').textContent = bloqueado ? 'Dia indisponível — a Mirian não atende neste dia.' : fechado ? 'Dia fechado — a Mirian não atende neste dia. Escolha outro dia.'
-    : inicios.length ? (visita ? 'Visita ' + (state.sessaoAtual + 1) + ' de ' + state.pacote.visitas.length + ' (' + visita.rotulo + ') — horários livres em ' + dataBR(state.data) + (visita.duracaoMin > 120 ? ' (visita mão + pé, cerca de 3h30 a 4h — só aparecem inícios onde ela cabe inteira):' : ':') : 'Horários livres em ' + dataBR(state.data) + ':')
-    : visita && visita.duracaoMin > 120 ? 'Nenhum início livre onde a visita mão + pé (3h30 a 4h) caiba inteira nesse dia. Escolha outro dia.'
-    : 'Dia esgotado — todos os horários já foram reservados.';
+  $('dia-info').textContent = bloqueado ? 'Dia indisponível.' : fechado ? 'Dia fechado.'
+    : inicios.length ? 'Horários — ' + dataBR(state.data).slice(0, 5)
+    : 'Sem horário livre nesse dia.';
   inicios.forEach((h) => {
     const b = document.createElement('button');
     b.className = 'hora' + (state.hora === h ? ' sel' : '');
-    b.textContent = visita && visita.duracaoMin > 120 ? h + ' às ' + horaDeMinutos(minutosHora(h) + visita.duracaoMin) : h;
+    b.textContent = h; // só o início, sem faixa de término
     b.onclick = () => {
       state.hora = h;
       if (state.modo === 'pacote' && state.pacote) {
@@ -839,13 +830,13 @@ function renderPayment() {
   }
   if (state.modo === 'pacote') {
     const def = state.pacote;
-    if (!def) { detalhePacote.innerHTML = '<p class="pay-hint">Escolha o pacote mensal acima para ver o valor e pagar.</p>'; return; }
+    if (!def) { detalhePacote.innerHTML = '<p class="pay-hint">Escolha o pacote acima.</p>'; return; }
     // Pacote: SÓ Pix integral (valor final, sem 5% extra) ou cartão
     // de crédito. Sem sinal, sem pagar no dia, sem cupom.
     const opcoesPacote = [
-      { id: 'pix_integral', label: `Pix integral: ${BRL(def.preco)} (valor final do pacote)` },
+      { id: 'pix_integral', label: `Pix: ${BRL(def.preco)}` },
     ];
-    if (CFG.pagamentoAutomatico) opcoesPacote.push({ id: 'cartao_integral', label: `Cartão de crédito: ${BRL(def.preco)} (à vista ou parcelado)` });
+    if (CFG.pagamentoAutomatico) opcoesPacote.push({ id: 'cartao_integral', label: `Crédito: ${BRL(def.preco)}` });
     if (!opcoesPacote.some((o) => o.id === state.pagamento)) state.pagamento = '';
     opcoesPacote.forEach((o) => {
       const b = document.createElement('button');
@@ -855,17 +846,15 @@ function renderPayment() {
       box.appendChild(b);
     });
     const linhas = [
-      ['Valor das sessões avulsas', BRL(def.precoDe)],
-      ['Economia do pacote', '- ' + BRL(def.economia)],
-      ['Valor do pacote (todas as sessões)', BRL(def.preco)],
-      ['Você paga agora', BRL(def.preco), true],
+      ['De', BRL(def.precoDe)],
+      ['Economia', '- ' + BRL(def.economia)],
+      ['Total do pacote', BRL(def.preco), true],
     ];
     detalhePacote.innerHTML = blocoPacote(linhas,
-      state.pagamento === 'cartao_integral'
-        ? '🔒 Pagamento seguro pelo InfinitePay — dados do cartão só lá, confirmação automática. Todas as sessões já ficam agendadas.'
-        : pixQrAtivo() ? '🔒 Pix seguro dentro do site: QR Code e copia e cola aqui mesmo, confirmação automática. Todas as sessões já ficam agendadas.'
-        : CFG.pagamentoAutomatico ? '🔒 Pagamento seguro pelo InfinitePay, confirmação automática. Todas as sessões já ficam agendadas.'
-        : 'Pagamento adiantado do pacote inteiro. Todas as sessões já ficam agendadas.');
+      pixQrAtivo() && state.pagamento !== 'cartao_integral'
+        ? '🔒 QR Code aqui no site, confirmação automática.'
+        : CFG.pagamentoAutomatico ? '🔒 Pagamento seguro, confirmação automática.'
+        : 'Pagamento adiantado.');
     return;
   }
   const pOriginal = state.servico ? state.servico.preco : null;
@@ -968,7 +957,7 @@ function missingItems() {
     else if (!sessoesCompletas()) {
       const total = state.pacote.visitas.length;
       const confirmadas = visitasConfirmadas();
-      faltam.push('confirmar as visitas do pacote (' + confirmadas + ' de ' + total + ' confirmadas — escolha dia e horário e toque em Confirmar em cada visita)');
+      faltam.push('confirmar visitas (' + confirmadas + ' de ' + total + ')');
     }
   } else {
     if (!state.servico) faltam.push('procedimento');
@@ -993,16 +982,16 @@ function renderResumo() {
     const def = state.pacote;
     const listaSessoes = def.visitas.map((visita, i) => {
       const escolha = state.pacoteSessoes[i] || {};
-      return `<br>Visita ${i + 1} de ${def.visitas.length} — ${escHtml(visita.rotulo)}: ${escolha.data && escolha.hora ? dataBR(escolha.data) + ' às ' + escolha.hora + (state.pacoteConfirmadas[i] ? ' ✓ confirmada' : ' (falta tocar em Confirmar)') : 'a escolher'}${visita.duracaoMin > 120 ? ' (mão + pé, 3h30 a 4h)' : ''}`;
+      return `<br>${i + 1}. ${escHtml(visita.rotulo.replace(/^\d+ª\s*/, ''))} — ${escolha.data && escolha.hora ? dataBR(escolha.data).slice(0, 5) + ' às ' + escolha.hora + (state.pacoteConfirmadas[i] ? ' ✓' : ' (confirmar)') : 'a escolher'}`;
     }).join('');
     cabecalho = `<b>${escHtml(def.nome)}</b> — ` + (def.economia > 0
-      ? `<span class="pacote-preco-de">de <s>${BRL(def.precoDe)}</s></span> por <b class="pacote-preco-atual">${BRL(def.preco)}</b> (economia de ${BRL(def.economia)})`
+      ? `<span class="pacote-preco-de">de <s>${BRL(def.precoDe)}</s></span> por <b class="pacote-preco-atual">${BRL(def.preco)}</b> (economiza ${BRL(def.economia)})`
       : `<b class="pacote-preco-atual">${BRL(def.preco)}</b>`)
       + listaSessoes
-      + `<br>Pagamento: ${state.pagamento === 'pix_integral' ? 'Pix integral (valor final do pacote)' : state.pagamento === 'cartao_integral' ? 'Cartão de crédito (à vista ou parcelado)' : '—'}`
-      + `<br>Validade de ${def.validadeDias} dias &middot; pacote pessoal e intransferível &middot; imprevisto? Fale com a Mirian para trocar o dia ou o horário.`;
-    itens = item(true, 'Pacote mensal', def.nome)
-      + item(sessoesCompletas(), 'Todas as visitas agendadas', sessoesCompletas() ? def.totalVisitas + ' visita(s), ' + def.totalVisitas + ' dia(s)' : '');
+      + `<br>Pagamento: ${state.pagamento === 'pix_integral' ? 'Pix' : state.pagamento === 'cartao_integral' ? 'Crédito' : '—'}`
+      + `<br>Validade ${def.validadeDias} dias &middot; pessoal &middot; imprevisto? Fale com a Mirian.`;
+    itens = item(true, 'Pacote', def.nome)
+      + item(sessoesCompletas(), 'Visitas', sessoesCompletas() ? def.totalVisitas + ' dias' : '');
   } else if (state.servico) {
     const precoFinal = state.usarPacote ? 0 : precoComCupom(state.servico.preco);
     const cupomResumo = cupomAplicado && !state.usarPacote
@@ -1090,7 +1079,7 @@ async function confirmar() {
   localStorage.removeItem(PROGRESS_KEY);
   $('fim').classList.remove('hidden');
   const sessoesFim = r.pacoteSessoes && r.pacoteSessoes.length > 1
-    ? '<br><b>Sessões do seu pacote (todas agendadas):</b>' + r.pacoteSessoes.map((x, i) => `<br>${i + 1}. ${escHtml(x.rotulo)} — ${dataBR(x.data)} às ${x.hora}`).join('')
+    ? '<br><b>Visitas:</b>' + r.pacoteSessoes.map((x, i) => `<br>${i + 1}. ${escHtml(x.rotulo.replace(/^\d+ª\s*/, ''))} — ${dataBR(x.data).slice(0, 5)} às ${x.hora}`).join('')
       + '<br>Validade de 40 dias · pacote pessoal e intransferível. Imprevisto? Fale com a Mirian no WhatsApp para trocar o dia ou o horário de uma sessão.'
     : '';
   $('fim-texto').innerHTML = `<b>${r.pacoteNome ? escHtml(r.pacoteNome) : r.servico}</b> — ${dataBR(state.data || (r.pacoteSessoes && r.pacoteSessoes[0] ? r.pacoteSessoes[0].data : ''))} às ${state.hora || (r.pacoteSessoes && r.pacoteSessoes[0] ? r.pacoteSessoes[0].hora : '')}<br>Valor: ${r.pagamento === 'pacote_credito' ? 'incluído no pacote mensal (nada a pagar)' : BRL(r.preco)}${r.cupomCodigo ? ' (cupom ' + escHtml(r.cupomCodigo) + ' -' + r.cupomPercentual + '%, de ' + BRL(r.valorOriginal) + ')' : ''} &bull; Pagamento: ${r.pagamento === 'pacote_credito' ? 'Pacote mensal — já pago' : r.pagamento === 'pix_sinal' ? 'Sinal 50% Pix ' + BRL(r.valorAgora) : r.pagamento === 'pix_integral' ? 'Pix integral ' + BRL(r.valorAgora) : r.pagamento === 'cartao_integral' ? 'Cartão de crédito ' + BRL(r.valorAgora) : 'Pagar no dia'}${sessoesFim}`;
